@@ -18,10 +18,10 @@ public:
 
     explicit GameLauncher(Options options = {});
 
+    static std::filesystem::path ResolveGamePath(const std::filesystem::path& launcherDirectory, const std::string& gameExecPath = {});
+    std::string BuildCommandLine(const std::filesystem::path& launcherDirectory) const;
     bool Launch(const std::filesystem::path& launcherDirectory) const;
 
 private:
-    static std::filesystem::path ResolveGamePath(const std::filesystem::path& launcherDirectory, const std::string& gameExecPath = {});
-
     Options options_;
 };

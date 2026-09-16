@@ -30,7 +30,10 @@ public:
                   ProgressCallback progress = {},
                   SpeedCallback speed = {},
                   ErrorCallback errorCallback = {},
-                  const std::string& expectedHash = {}) const;
+                  const std::string& expectedHash = {},
+                  long long knownSize = -1) const;
+
+    static void CleanTemporaryFiles(const std::string& localPath);
 
 private:
     std::string CombinePath(const std::string& path) const;

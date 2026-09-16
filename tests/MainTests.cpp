@@ -5,6 +5,12 @@ void RunManifestSecurityTests();
 void RunDownloadManagerTests();
 void RunLauncherStateTests();
 void RunConfigTests();
+void RunAuthClientTests();
+void RunIntegrityTests();
+void RunFileVerifierTests();
+void RunGameLauncherTests();
+void RunManifestManagerTests();
+void RunUpdateInstallerTests();
 
 int main()
 {
@@ -19,9 +25,15 @@ int main()
         RunDownloadManagerTests();
         RunLauncherStateTests();
         RunConfigTests();
+        RunAuthClientTests();
+        RunIntegrityTests();
+        RunFileVerifierTests();
+        RunGameLauncherTests();
+        RunManifestManagerTests();
+        RunUpdateInstallerTests();
 
         std::cout << "========================================" << std::endl;
-        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (5/5 suites)" << std::endl;
+        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (11/11 suites)" << std::endl;
         std::cout << "========================================" << std::endl;
         return 0;
     }

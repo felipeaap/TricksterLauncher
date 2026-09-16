@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <unordered_map>
 #include <utility>
 
 #include "Config.h"
@@ -48,10 +49,25 @@ bool SamePathIgnoreCase(const std::string& left, const std::string& right)
     return true;
 }
 
+std::string NormalizePathLower(const std::string& path)
+{
+    std::string norm = path;
+    for (char& c : norm)
+    {
+        if (c == '\\') c = '/';
+        else c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return norm;
+}
+
 void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& files)
 {
     if (!array.is_array())
         return;
+
+    files.reserve(array.size());
+    std::unordered_map<std::string, size_t> pathIndexMap;
+    pathIndexMap.reserve(array.size());
 
     for (const auto& item : array)
     {
@@ -62,13 +78,17 @@ void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& 
         file.ToUpdate = item.value("ToUpdate", false);
         file.FileSize = item.value("FileSize", 0LL);
 
-        const auto it = std::find_if(files.begin(), files.end(),
-            [&](const Arquivo& current) { return SamePathIgnoreCase(current.FilePath, file.FilePath); });
-
-        if (it != files.end())
-            *it = file;
+        const std::string key = NormalizePathLower(file.FilePath);
+        auto it = pathIndexMap.find(key);
+        if (it != pathIndexMap.end())
+        {
+            files[it->second] = std::move(file);
+        }
         else
-            files.push_back(file);
+        {
+            pathIndexMap.emplace(key, files.size());
+            files.push_back(std::move(file));
+        }
     }
 }
 }

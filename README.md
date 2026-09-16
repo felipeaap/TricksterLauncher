@@ -7,9 +7,10 @@ High-performance, modern game launcher and patch client for Trickster Online bui
 ## 🚀 Key Features
 
 - **Modern Vector UI**: Fluid animations, reactive status indicators, and integrated in-launcher login flow built with Dear ImGui and Direct3D 9.
+- **Integrated Game Configuration**: Native in-launcher graphics and audio settings modal saving directly to the registry (`HKCU\SOFTWARE\Ntreev\Trickster_NT\Setup`) without needing an external setup app.
 - **Fast Integrity Verification**: Multi-threaded SHA-256 verification and atomic delta updates.
 - **Robust CDN & Mirror Failover**: Automatic retry policies, download telemetry, and host rotation.
-- **Secure Self-Updating**: Standalone self-updater (`apps/LauncherUpdater.exe`) with binary swap verification.
+- **Secure Self-Updating**: Standalone self-updater (`LauncherUpdater.exe`) with binary swap verification.
 - **Zero External Runtimes**: Self-contained C++ native stack without WebView or .NET dependencies.
 
 ---
@@ -42,22 +43,16 @@ Run the test suite from the root directory:
 
 ---
 
-## 📦 Patch Server Deployment
+## 📦 Distribution Packages & Patch Server
 
-The repository includes a ready-to-use deploy package in `deploy/`:
+Build artifacts and distribution packages are generated automatically as `.zip` files:
 
-```text
-deploy/
-├── README_DEPLOY.txt
-└── patch/
-    ├── FileListGen.exe    # Scans files and generates manifest.json and launcher.txt
-    ├── Splash.exe         # Latest launcher binary for self-updating
-    ├── launcher.txt       # SHA-256 hash of Splash.exe
-    ├── manifest.json      # Game client file manifest
-    └── auth.php           # Authentication proxy endpoint
-```
+- **`TricksterLauncher-win32.zip`**: Client package (`Splash.exe`, `LauncherUpdater.exe`, `config.example.json`)
+- **`FileListGen-win32.zip`**: Manifest generator tool (`FileListGen.exe`)
+- **`PatchServer-deploy.zip`**: Ready-to-deploy patch server package (`Splash.exe`, `FileListGen.exe`, `server/auth.php`, `manifest.json`)
+- **`SHA256SUMS.txt`**: Cryptographic integrity checksums for all release packages
 
-To update client files on the CDN, place new game client files under `deploy/patch/`, navigate to `deploy/patch/` in terminal, and execute:
+To update client files on the CDN/Patch Server, place game update files inside the patch folder, and run:
 ```powershell
 .\FileListGen.exe
 ```

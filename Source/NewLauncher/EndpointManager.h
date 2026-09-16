@@ -18,7 +18,8 @@ public:
                   const std::string& localPath,
                   DownloadManager::ProgressCallback progress = {},
                   DownloadManager::SpeedCallback speed = {},
-                  const std::string& expectedHash = {}) const;
+                  const std::string& expectedHash = {},
+                  long long knownSize = -1) const;
 
 private:
     std::vector<std::string> hosts_;

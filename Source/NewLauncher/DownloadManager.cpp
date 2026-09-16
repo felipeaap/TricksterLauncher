@@ -17,6 +17,7 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "httplib.h"
 #include "DownloadTelemetry.h"
+#include "Integrity.h"
 
 namespace
 {
@@ -285,18 +286,32 @@ bool PreparePartFile(const std::filesystem::path& path, long long size)
     if (!parent.empty())
         std::filesystem::create_directories(parent, error);
 
-    std::ofstream file(path, std::ios::binary | std::ios::out | std::ios::trunc);
-    if (!file)
+    const std::wstring widePath = path.wstring();
+    HANDLE hFile = CreateFileW(
+        widePath.c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+
+    if (hFile == INVALID_HANDLE_VALUE)
         return false;
 
     if (size > 0)
     {
-        file.seekp(size - 1);
-        char zero = 0;
-        file.write(&zero, 1);
+        LARGE_INTEGER liSize{};
+        liSize.QuadPart = size;
+        if (!SetFilePointerEx(hFile, liSize, nullptr, FILE_BEGIN) || !SetEndOfFile(hFile))
+        {
+            CloseHandle(hFile);
+            return false;
+        }
     }
 
-    return file.good();
+    CloseHandle(hFile);
+    return true;
 }
 
 bool LoadMetadata(const std::filesystem::path& metadataPath,
@@ -492,18 +507,40 @@ bool DownloadSingleWithResume(Client& client,
         if (offset > 0)
             headers.emplace("Range", "bytes=" + std::to_string(offset) + "-");
 
-        std::ofstream output(partPath,
-            std::ios::binary | (offset > 0 ? std::ios::app : std::ios::trunc));
-        if (!output)
-            return false;
-
+        std::ofstream output;
         long long received = 0;
+        bool writeFailed = false;
+
         const auto response = client.Get(remotePath.c_str(), headers,
+            [&](const httplib::Response& res)
+            {
+                if (res.status == 200)
+                {
+                    offset = 0;
+                    downloadedTotal.store(0, std::memory_order_relaxed);
+                    output.open(partPath, std::ios::binary | std::ios::trunc);
+                }
+                else if (res.status == 206)
+                {
+                    output.open(partPath, std::ios::binary | (offset > 0 ? std::ios::app : std::ios::trunc));
+                }
+                else
+                {
+                    return false;
+                }
+                return output.good();
+            },
             [&](const char* data, size_t length)
             {
+                if (!output.is_open())
+                    return false;
+
                 output.write(data, static_cast<std::streamsize>(length));
                 if (!output)
+                {
+                    writeFailed = true;
                     return false;
+                }
 
                 received += static_cast<long long>(length);
                 downloadedTotal.store(offset + received, std::memory_order_relaxed);
@@ -522,8 +559,14 @@ bool DownloadSingleWithResume(Client& client,
                 return true;
             });
 
-        output.flush();
-        output.close();
+        if (output.is_open())
+        {
+            output.flush();
+            output.close();
+        }
+
+        if (writeFailed)
+            return false;
 
         if (response && response->status == 206 && offset > 0)
         {
@@ -549,26 +592,15 @@ bool DownloadSingleWithResume(Client& client,
             else
             {
                 offset += received;
-                if (offset == totalSize)
+                if (totalSize <= 0 || offset == totalSize)
                     return true;
             }
         }
-        else if (response && response->status == 200)
+        else if (response && (response->status == 200 || (response->status == 206 && offset == 0)))
         {
-            if (offset > 0)
-            {
-                // Server sent entire file from 0 instead of partial range!
-                // Since output was in append mode, reset to 0 and restart cleanly.
-                std::filesystem::remove(partPath, error);
-                offset = 0;
-                downloadedTotal.store(0, std::memory_order_relaxed);
-            }
-            else
-            {
-                offset += received;
-                if (offset == totalSize)
-                    return true;
-            }
+            offset += received;
+            if (totalSize <= 0 || offset == totalSize)
+                return true;
         }
         else if (response && response->status == 416)
         {
@@ -712,7 +744,7 @@ bool DownloadMulti(const std::string& host,
     std::vector<std::thread> workers;
     workers.reserve(connectionCount);
 
-    auto runSegment = [&](size_t index) -> bool
+    auto runSegmentOnClient = [&](size_t index, auto& clientCaller) -> bool
     {
         auto& segment = segments[index];
         if (segment.complete)
@@ -722,7 +754,6 @@ bool DownloadMulti(const std::string& host,
         {
             segmentProgresses[index].store(0, std::memory_order_relaxed);
 
-            bool success = false;
             auto progressProxy = [&](long long, long long)
             {
                 std::lock_guard<std::mutex> lock(callbackMutex);
@@ -741,26 +772,9 @@ bool DownloadMulti(const std::string& host,
                 }
             };
 
-            if (useSsl)
-            {
-                httplib::SSLClient client(host, port);
-                success = DownloadRange(client, remotePath, partPath,
-                                        segment.start, segment.end,
-                                        segmentProgresses[index],
-                                        progressProxy, speedProxy,
-                                        overallStart,
-                                        options.connectionTimeoutSeconds);
-            }
-            else
-            {
-                httplib::Client client(host, port);
-                success = DownloadRange(client, remotePath, partPath,
-                                        segment.start, segment.end,
-                                        segmentProgresses[index],
-                                        progressProxy, speedProxy,
-                                        overallStart,
-                                        options.connectionTimeoutSeconds);
-            }
+            const bool success = clientCaller(segment.start, segment.end,
+                                              segmentProgresses[index],
+                                              progressProxy, speedProxy);
 
             if (success)
             {
@@ -796,13 +810,40 @@ bool DownloadMulti(const std::string& host,
     {
         workers.emplace_back([&]()
         {
+            std::unique_ptr<httplib::SSLClient> sslClient;
+            std::unique_ptr<httplib::Client> plainClient;
+
+            if (useSsl)
+                sslClient = std::make_unique<httplib::SSLClient>(host, port);
+            else
+                plainClient = std::make_unique<httplib::Client>(host, port);
+
+            auto caller = [&](long long start, long long end,
+                              std::atomic<long long>& segProg,
+                              const DownloadManager::ProgressCallback& progCb,
+                              const DownloadManager::SpeedCallback& spdCb) -> bool
+            {
+                if (useSsl)
+                {
+                    return DownloadRange(*sslClient, remotePath, partPath,
+                                         start, end, segProg, progCb, spdCb,
+                                         overallStart, options.connectionTimeoutSeconds);
+                }
+                else
+                {
+                    return DownloadRange(*plainClient, remotePath, partPath,
+                                         start, end, segProg, progCb, spdCb,
+                                         overallStart, options.connectionTimeoutSeconds);
+                }
+            };
+
             while (!failed.load(std::memory_order_relaxed))
             {
                 const size_t index = nextSegment.fetch_add(1, std::memory_order_relaxed);
                 if (index >= segments.size())
                     break;
 
-                if (!runSegment(index))
+                if (!runSegmentOnClient(index, caller))
                 {
                     failed.store(true, std::memory_order_relaxed);
                     break;
@@ -895,7 +936,8 @@ bool DownloadManager::Download(const std::string& remotePath,
                                ProgressCallback progress,
                                SpeedCallback speed,
                                ErrorCallback errorCallback,
-                               const std::string& expectedHash) const
+                               const std::string& expectedHash,
+                               long long knownSize) const
 {
     const auto overallStartTime = std::chrono::steady_clock::now();
     const std::filesystem::path destination(localPath);
@@ -904,15 +946,25 @@ bool DownloadManager::Download(const std::string& remotePath,
     const std::string fullRemotePath = CombinePath(remotePath);
 
     RemoteInfo info;
-    if (useSsl_)
+    if (knownSize >= 0)
     {
-        httplib::SSLClient client(cleanHost_, port_);
-        info = ProbeRemote(client, fullRemotePath, options_.connectionTimeoutSeconds);
+        info.exists = true;
+        info.size = knownSize;
+        info.status = 200;
+        info.rangeSupported = true;
     }
     else
     {
-        httplib::Client client(cleanHost_, port_);
-        info = ProbeRemote(client, fullRemotePath, options_.connectionTimeoutSeconds);
+        if (useSsl_)
+        {
+            httplib::SSLClient client(cleanHost_, port_);
+            info = ProbeRemote(client, fullRemotePath, options_.connectionTimeoutSeconds);
+        }
+        else
+        {
+            httplib::Client client(cleanHost_, port_);
+            info = ProbeRemote(client, fullRemotePath, options_.connectionTimeoutSeconds);
+        }
     }
 
     // 1. Handle valid 0-byte (empty) files
@@ -974,7 +1026,6 @@ bool DownloadManager::Download(const std::string& remotePath,
 
     if (!success)
     {
-        CleanTemporaryDownloadFiles(destination);
         const double elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - overallStartTime).count();
         download_telemetry::Record({ host_, remotePath, 0, elapsed, isMulti ? options_.maxConnections : 1, isMulti, false });
@@ -1007,40 +1058,75 @@ bool DownloadManager::Download(const std::string& remotePath,
         return false;
     }
 
-    if (destination.has_parent_path())
+    // Cryptographic hash validation before committing file
+    if (!expectedHash.empty() && (expectedHash.size() == 32 || expectedHash.size() == 64))
     {
-        std::filesystem::create_directories(destination.parent_path(), error);
-        error.clear();
-    }
-
-    if (std::filesystem::exists(destination, error))
-    {
-        SetFileAttributesW(destination.c_str(), FILE_ATTRIBUTE_NORMAL);
-        std::filesystem::remove(destination, error);
-        error.clear();
-    }
-
-    std::filesystem::rename(partPath, destination, error);
-    if (error)
-    {
-        error.clear();
-        std::filesystem::copy_file(
-            partPath,
-            destination,
-            std::filesystem::copy_options::overwrite_existing,
-            error);
-
-        if (error)
+        const std::string computedHash = integrity::createHashFromFile(partPath.string(), expectedHash);
+        if (_stricmp(computedHash.c_str(), expectedHash.c_str()) != 0)
         {
             CleanTemporaryDownloadFiles(destination);
             const double elapsed = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - overallStartTime).count();
             download_telemetry::Record({ host_, remotePath, 0, elapsed, isMulti ? options_.maxConnections : 1, isMulti, false });
             if (errorCallback)
-                errorCallback("Failed to move completed part file to final destination: " + destination.string());
+                errorCallback("Hash verification failed for: " + remotePath + " (expected " + expectedHash + ", got " + computedHash + ")");
             return false;
         }
-        std::filesystem::remove(partPath, error);
+    }
+
+    if (destination.has_parent_path())
+    {
+        std::filesystem::create_directories(destination.parent_path(), error);
+        error.clear();
+    }
+
+    // Atomic replacement with retry for momentary antivirus/sharing locks
+    bool replaced = false;
+    for (int retry = 0; retry < 3; ++retry)
+    {
+        if (MoveFileExW(partPath.wstring().c_str(), destination.wstring().c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            replaced = true;
+            break;
+        }
+        const DWORD err = GetLastError();
+        if (err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30 * (retry + 1)));
+            continue;
+        }
+        break;
+    }
+
+    if (!replaced)
+    {
+        std::error_code moveError;
+        SetFileAttributesW(destination.wstring().c_str(), FILE_ATTRIBUTE_NORMAL);
+        std::filesystem::remove(destination, moveError);
+        moveError.clear();
+        std::filesystem::rename(partPath, destination, moveError);
+        if (moveError)
+        {
+            moveError.clear();
+            std::filesystem::copy_file(
+                partPath,
+                destination,
+                std::filesystem::copy_options::overwrite_existing,
+                moveError);
+
+            if (moveError)
+            {
+                CleanTemporaryDownloadFiles(destination);
+                const double elapsed = std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - overallStartTime).count();
+                download_telemetry::Record({ host_, remotePath, 0, elapsed, isMulti ? options_.maxConnections : 1, isMulti, false });
+                if (errorCallback)
+                    errorCallback("Failed to move completed part file to final destination: " + destination.string());
+                return false;
+            }
+            std::filesystem::remove(partPath, moveError);
+        }
     }
 
     CleanTemporaryDownloadFiles(destination);
@@ -1055,6 +1141,11 @@ bool DownloadManager::Download(const std::string& remotePath,
         speed(0.0);
 
     return true;
+}
+
+void DownloadManager::CleanTemporaryFiles(const std::string& localPath)
+{
+    CleanTemporaryDownloadFiles(std::filesystem::path(localPath));
 }
 
 

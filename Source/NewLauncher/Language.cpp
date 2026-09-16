@@ -57,6 +57,7 @@ namespace
         {"settings_cancel",              "CANCEL"},
         {"settings_defaults",            "DEFAULTS"},
         {"settings_saved_success",       "Settings saved to registry!"},
+        {"settings_suggested_btn",       "Auto-Detect"},
     };
 }
 

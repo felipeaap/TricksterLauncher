@@ -18,11 +18,33 @@
 #include "imgui_impl_dx9.h"
 #include "imgui_impl_win32.h"
  
+static bool IsCurrentProcessElevated() noexcept
+{
+    bool elevated = false;
+    HANDLE hToken = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hToken))
+    {
+        TOKEN_ELEVATION elevation{};
+        DWORD cbSize = sizeof(TOKEN_ELEVATION);
+        if (GetTokenInformation(hToken, TokenElevation, &elevation, sizeof(elevation), &cbSize))
+        {
+            elevated = (elevation.TokenIsElevated != 0);
+        }
+        CloseHandle(hToken);
+    }
+    return elevated;
+}
+
 bool LauncherApplication::RequiresAdmin(const wchar_t* folderPath)
 {
     if (!folderPath || !*folderPath)
         return false;
 
+    // Fast-path 1: If the process is already elevated, no admin re-launch is required
+    if (IsCurrentProcessElevated())
+        return false;
+
+    // Fallback: Test write permission in destination directory
     const std::wstring testFile = std::wstring(folderPath) + L"\\perm_test.tmp";
     HANDLE file = CreateFileW(
         testFile.c_str(),
@@ -180,6 +202,13 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
            !launcherView.ShouldClose())
     {
         presenter.Update();
+
+        if (IsIconic(launcherWindow.Handle()))
+        {
+            // Window is minimized - pause GPU rendering and sleep 50ms to eliminate CPU load
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
 
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();

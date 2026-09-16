@@ -14,6 +14,7 @@ public:
     explicit FileVerifier(ProgressCallback progress = {});
 
     int CountUpdates(std::vector<Arquivo>& files) const;
+    static void RecordInCache(const std::string& filePath, const std::string& fileHash);
 
 private:
     ProgressCallback progress_;

@@ -124,6 +124,12 @@
     <ClCompile Include="DownloadManagerTests.cpp" />
     <ClCompile Include="LauncherStateTests.cpp" />
     <ClCompile Include="ConfigTests.cpp" />
+    <ClCompile Include="AuthClientTests.cpp" />
+    <ClCompile Include="IntegrityTests.cpp" />
+    <ClCompile Include="FileVerifierTests.cpp" />
+    <ClCompile Include="GameLauncherTests.cpp" />
+    <ClCompile Include="ManifestManagerTests.cpp" />
+    <ClCompile Include="UpdateInstallerTests.cpp" />
     <ClCompile Include="..\Source\NewLauncher\DownloadTelemetry.cpp" />
     <ClCompile Include="..\Source\NewLauncher\EndpointManager.cpp" />
     <ClCompile Include="..\Source\NewLauncher\ManifestManager.cpp" />
@@ -136,6 +142,11 @@
     <ClCompile Include="..\Source\NewLauncher\VersionManager.cpp" />
     <ClCompile Include="..\Source\NewLauncher\GameSettings.cpp" />
     <ClCompile Include="..\Source\NewLauncher\Language.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\AuthClient.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\Integrity.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\FileVerifier.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\GameLauncher.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\UpdateInstaller.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

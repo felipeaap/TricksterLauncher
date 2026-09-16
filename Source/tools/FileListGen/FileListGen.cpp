@@ -139,10 +139,12 @@ bool ShouldIgnoreFile(const std::string& normalizedRelPath) noexcept
     if (normalizedRelPath.empty())
         return true;
 
-    // Filter launcher executable, generator and manifests
+    // Filter launcher executable, updater, generator and manifests
     if (normalizedRelPath == "splash.exe" || normalizedRelPath.ends_with("/splash.exe") ||
+        normalizedRelPath == "launcherupdater.exe" || normalizedRelPath.ends_with("/launcherupdater.exe") ||
         normalizedRelPath == "filelistgen.exe" || normalizedRelPath.ends_with("/filelistgen.exe") ||
         normalizedRelPath == "manifest.json" || normalizedRelPath.ends_with("/manifest.json") ||
+        normalizedRelPath == "manifest.json.sig" || normalizedRelPath.ends_with("/manifest.json.sig") ||
         normalizedRelPath == "launcher.txt" || normalizedRelPath.ends_with("/launcher.txt"))
         return true;
 
@@ -445,47 +447,6 @@ bool salvarManifesto(const std::vector<Arquivo>& arquivos,
     return output.good();
 }
 
-void salvarLauncherHash(const std::string& updateDir, const std::string& manifestOutputPath)
-{
-    const fs::path outDir = fs::path(utf8ToUtf16(manifestOutputPath)).has_parent_path()
-        ? fs::path(utf8ToUtf16(manifestOutputPath)).parent_path()
-        : fs::current_path();
-
-    std::vector<fs::path> candidateSplashPaths = {
-        fs::path(utf8ToUtf16(updateDir)) / L"Splash.exe",
-        fs::path(utf8ToUtf16(updateDir)) / L"splash.exe",
-        outDir / L"Splash.exe",
-        outDir / L"splash.exe",
-        fs::current_path() / L"Splash.exe"
-    };
-
-    std::string splashHash;
-    for (const auto& p : candidateSplashPaths)
-    {
-        std::error_code ec;
-        if (fs::exists(p, ec))
-        {
-            splashHash = CreateSHA256FromFileW(p.wstring());
-            if (!splashHash.empty())
-            {
-                std::wcout << L"[INFO] Extracted Splash.exe hash from: " << p.wstring() << std::endl;
-                break;
-            }
-        }
-    }
-
-    if (!splashHash.empty())
-    {
-        const fs::path launcherTxtPath = outDir / L"launcher.txt";
-        std::ofstream outLauncher(launcherTxtPath, std::ios::binary | std::ios::trunc);
-        if (outLauncher)
-        {
-            outLauncher << splashHash;
-            std::wcout << L"[SUCCESS] Generated launcher.txt in: " << launcherTxtPath.wstring() << std::endl;
-        }
-    }
-}
-
 void PrintHelp()
 {
     std::cout << "FileListGen - High-Performance Manifest Generator for TricksterLauncher\n\n"
@@ -619,8 +580,6 @@ int main(int argc, char* argv[])
 
     if (!salvarManifesto(novos, versao, privateKeyPath, manifestOutput))
         return 1;
-
-    salvarLauncherHash(updateDir, manifestOutput);
 
     const double elapsedSec = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - startTime).count();

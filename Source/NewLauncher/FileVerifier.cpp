@@ -206,3 +206,22 @@ int FileVerifier::CountUpdates(std::vector<Arquivo>& files) const
     return updates.load(std::memory_order_relaxed);
 }
 
+void FileVerifier::RecordInCache(const std::string& filePath, const std::string& fileHash)
+{
+    if (filePath.empty() || fileHash.empty())
+        return;
+
+    bool exists = false;
+    long long localSize = 0;
+    unsigned long long lastWriteTime = 0;
+    if (!GetLocalFileInfo(filePath, exists, localSize, lastWriteTime) || !exists)
+        return;
+
+    static std::mutex s_recordMutex;
+    std::lock_guard<std::mutex> lock(s_recordMutex);
+
+    auto cache = LoadHashCache();
+    cache[filePath] = CacheEntry{ localSize, lastWriteTime, fileHash };
+    SaveHashCache(cache);
+}
+

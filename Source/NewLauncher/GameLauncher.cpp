@@ -47,11 +47,10 @@ std::filesystem::path GameLauncher::ResolveGamePath(
     return launcherDirectory / (gameExecPath.empty() ? "Trickster/trickster.bin" : gameExecPath);
 }
 
-bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
+std::string GameLauncher::BuildCommandLine(const std::filesystem::path& launcherDirectory) const
 {
     const std::filesystem::path gamePath = ResolveGamePath(launcherDirectory, options_.gameExecPath);
     const std::string executable = gamePath.string();
-    const std::string workingDirectory = gamePath.has_parent_path() ? gamePath.parent_path().string() : launcherDirectory.string();
 
     std::string cmdLine = "\"" + executable + "\"";
     if (!options_.commandLineArgs.empty())
@@ -63,7 +62,15 @@ bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
         const std::string region = options_.region.empty() ? "thailand" : options_.region;
         cmdLine += " " + options_.account + "," + options_.account + "," + options_.password + ",Trickster,0," + region + ",|";
     }
+    return cmdLine;
+}
 
+bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
+{
+    const std::filesystem::path gamePath = ResolveGamePath(launcherDirectory, options_.gameExecPath);
+    const std::string workingDirectory = gamePath.has_parent_path() ? gamePath.parent_path().string() : launcherDirectory.string();
+
+    std::string cmdLine = BuildCommandLine(launcherDirectory);
     std::vector<char> cmdBuffer(cmdLine.begin(), cmdLine.end());
     cmdBuffer.push_back('\0');
 

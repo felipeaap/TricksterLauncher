@@ -1,9 +1,14 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include "GameSettings.h"
+#include "SetupModal.h"
 #include "LauncherState.h"
 #include "imgui.h"
 
@@ -46,10 +51,9 @@ public:
 
     void SetSavedAccount(const std::string& account, bool remember = true) noexcept;
     void SetAuthError(const std::string& error) noexcept { authErrorText_ = error; }
-
-    void OpenSettings() noexcept;
-    void CloseSettings() noexcept { showSettingsModal_ = false; }
-    bool IsSettingsOpen() const noexcept { return showSettingsModal_; }
+    void OpenSettings() noexcept { setupModal_.Open(); }
+    void CloseSettings() noexcept { setupModal_.Close(); }
+    bool IsSettingsOpen() const noexcept { return setupModal_.IsOpen(); }
 
     void LoadHeroTexture(struct IDirect3DDevice9* device, const std::wstring& exeDir = L"") noexcept;
     void UnloadHeroTexture() noexcept;
@@ -103,8 +107,6 @@ private:
         const LauncherViewState& state,
         const LauncherViewEvents& events) noexcept;
 
-    void RenderSettingsModal(const ImVec2& winSize) noexcept;
-
     bool shouldClose_ = false;
     bool showLoginForm_ = false;
     float loginFormAnim_ = 0.0f;
@@ -113,11 +115,7 @@ private:
     bool rememberAccount_ = true;
     std::string authErrorText_;
 
-    bool showSettingsModal_ = false;
-    float settingsModalAnim_ = 0.0f;
-    int settingsActiveTab_ = 0;
-    GameConfig pendingSettings_;
-    float settingsToastTimer_ = 0.0f;
+    SetupModal setupModal_;
 
     ImFont* fontSmall_ = nullptr;
     ImFont* fontRegular_ = nullptr;
@@ -139,4 +137,31 @@ private:
     int drillFrameCount_ = 6;
     std::wstring selectedDrillDir_;
     std::wstring heroExeDir_;
+
+    struct IDirect3DDevice9* d3dDevice_ = nullptr;
+
+    struct DecodedHeroData {
+        std::vector<unsigned char> pixels;
+        int width = 0;
+        int height = 0;
+        std::string loadedPath;
+    };
+    std::mutex heroMutex_;
+    std::unique_ptr<DecodedHeroData> pendingHero_;
+    std::atomic<bool> heroLoading_{ false };
+
+    struct DecodedDrillData {
+        std::vector<unsigned char> stitched;
+        int totalW = 0;
+        int totalH = 0;
+        int maxW = 0;
+        int maxH = 0;
+        int frameCount = 0;
+        std::wstring selectedDir;
+    };
+    std::mutex drillMutex_;
+    std::unique_ptr<DecodedDrillData> pendingDrill_;
+    std::atomic<bool> drillLoading_{ false };
+
+    void ProcessPendingTextureUploads() noexcept;
 };

@@ -20,9 +20,9 @@ struct GameConfig
     int soundFrequency = 44100; // 22050 or 44100
     int soundBit = 16;          // 8 or 16
     bool soundStereo = true;    // true = Stereo (1), false = Mono (0)
-    int sample2D = 32;          // 8, 16, 32, 48
-    int sample3D = 32;          // 8, 16, 32, 48
-    int streamSample = 32;      // 8, 16, 32, 48
+    int sample2D = 8;           // Fixed to 8
+    int sample3D = 8;           // Fixed to 8
+    int streamSample = 2;       // Fixed to 2
 
     bool use3dEffect = true;
     bool useMapEffect = true;
@@ -34,11 +34,12 @@ struct GameConfig
 class GameSettings
 {
 public:
-    static const wchar_t* GetRegistrySubKey() noexcept { return L"Software\\Trickster_NT"; }
+    static const wchar_t* GetRegistrySubKey() noexcept { return L"SOFTWARE\\Ntreev\\Trickster_NT\\Setup"; }
 
     static GameConfig GetDefaults() noexcept;
     static GameConfig Load() noexcept;
     static bool Save(const GameConfig& config) noexcept;
 
     static const std::vector<ResolutionOption>& GetSupportedResolutions() noexcept;
+    static ResolutionOption GetSuggestedResolution() noexcept;
 };

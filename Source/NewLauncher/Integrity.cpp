@@ -2,6 +2,7 @@
 #include "Integrity.h"
 
 #include <windows.h>
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <string>
@@ -37,6 +38,13 @@ std::string DigestFile(const std::string& filePath, const EVP_MD* algorithm) noe
     if (hFile == INVALID_HANDLE_VALUE)
         return {};
 
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(hFile, &fileSize))
+    {
+        CloseHandle(hFile);
+        return {};
+    }
+
     EVP_MD_CTX* context = EVP_MD_CTX_new();
     if (!context)
     {
@@ -46,26 +54,78 @@ std::string DigestFile(const std::string& filePath, const EVP_MD* algorithm) noe
 
     unsigned char digest[EVP_MAX_MD_SIZE]{};
     unsigned int digestLength = 0;
-    std::array<unsigned char, 131072> buffer{}; // 128KB buffer for optimal I/O throughput
-    bool success = EVP_DigestInit_ex(context, algorithm, nullptr) == 1;
+    bool success = (EVP_DigestInit_ex(context, algorithm, nullptr) == 1);
 
-    while (success)
+    if (success && fileSize.QuadPart > 0)
     {
-        DWORD bytesRead = 0;
-        if (!ReadFile(hFile, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesRead, nullptr))
+        // Try Memory Mapping first for zero-copy kernel page hashing
+        HANDLE hMap = CreateFileMappingW(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (hMap)
         {
-            success = false;
-            break;
+            SYSTEM_INFO sysInfo{};
+            GetSystemInfo(&sysInfo);
+            const DWORD allocGranularity = sysInfo.dwAllocationGranularity > 0 ? sysInfo.dwAllocationGranularity : 65536;
+            const DWORD_PTR chunkSize = 16 * 1024 * 1024; // 16 MB chunk mapping
+            const DWORD_PTR alignedChunkSize = (chunkSize / allocGranularity) * allocGranularity;
+
+            unsigned long long offset = 0;
+            const unsigned long long totalBytes = static_cast<unsigned long long>(fileSize.QuadPart);
+
+            while (offset < totalBytes && success)
+            {
+                const unsigned long long bytesRemaining = totalBytes - offset;
+                const SIZE_T currentChunk = static_cast<SIZE_T>((std::min)(bytesRemaining, static_cast<unsigned long long>(alignedChunkSize)));
+
+                ULARGE_INTEGER mapOffset;
+                mapOffset.QuadPart = offset;
+
+                const void* pData = MapViewOfFile(
+                    hMap,
+                    FILE_MAP_READ,
+                    mapOffset.HighPart,
+                    mapOffset.LowPart,
+                    currentChunk);
+
+                if (!pData)
+                {
+                    success = false;
+                    break;
+                }
+
+                if (EVP_DigestUpdate(context, pData, currentChunk) != 1)
+                {
+                    success = false;
+                }
+
+                UnmapViewOfFile(pData);
+                offset += currentChunk;
+            }
+
+            CloseHandle(hMap);
         }
+        else
+        {
+            // Fallback to buffered sequential ReadFile if mapping failed
+            std::array<unsigned char, 131072> buffer{};
+            while (success)
+            {
+                DWORD bytesRead = 0;
+                if (!ReadFile(hFile, buffer.data(), static_cast<DWORD>(buffer.size()), &bytesRead, nullptr))
+                {
+                    success = false;
+                    break;
+                }
 
-        if (bytesRead == 0)
-            break;
+                if (bytesRead == 0)
+                    break;
 
-        success = EVP_DigestUpdate(context, buffer.data(), bytesRead) == 1;
+                success = (EVP_DigestUpdate(context, buffer.data(), bytesRead) == 1);
+            }
+        }
     }
 
     if (success)
-        success = EVP_DigestFinal_ex(context, digest, &digestLength) == 1;
+        success = (EVP_DigestFinal_ex(context, digest, &digestLength) == 1);
 
     EVP_MD_CTX_free(context);
     CloseHandle(hFile);

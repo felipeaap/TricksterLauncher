@@ -10,6 +10,7 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "httplib.h"
 #include "../Source/NewLauncher/DownloadManager.h"
+#include "../Source/NewLauncher/Integrity.h"
 
 void RunDownloadManagerTests()
 {
@@ -129,6 +130,52 @@ void RunDownloadManagerTests()
         assert(okWithHash);
         assert(std::filesystem::exists(localOut));
         assert(std::filesystem::file_size(localOut) == testData.size());
+
+        // 4. Test Download() with knownSize bypass
+        std::filesystem::remove(localOut, ec);
+        bool okKnownSize = dm.Download(
+            "testfile.bin",
+            localOut.string(),
+            [](long long, long long) {},
+            [](double) {},
+            [](const std::string&) {},
+            {},
+            static_cast<long long>(testData.size())
+        );
+        assert(okKnownSize);
+        assert(std::filesystem::exists(localOut));
+        assert(std::filesystem::file_size(localOut) == testData.size());
+
+        // 5. Test Download() with strict SHA-256 validation
+        const std::string realSha256 = integrity::createSHA256FromFile(localOut.string());
+        assert(!realSha256.empty());
+
+        // 5a. Matching SHA-256 succeeds
+        std::filesystem::remove(localOut, ec);
+        bool okRealHash = dm.Download(
+            "testfile.bin",
+            localOut.string(),
+            [](long long, long long) {},
+            [](double) {},
+            [](const std::string&) {},
+            realSha256
+        );
+        assert(okRealHash);
+        assert(std::filesystem::exists(localOut));
+
+        // 5b. Mismatched 64-character SHA-256 fails and cleans up
+        std::filesystem::remove(localOut, ec);
+        const std::string badSha256(64, '0');
+        bool failBadHash = dm.Download(
+            "testfile.bin",
+            localOut.string(),
+            [](long long, long long) {},
+            [](double) {},
+            [](const std::string&) {},
+            badSha256
+        );
+        assert(!failBadHash);
+        assert(!std::filesystem::exists(localOut));
 
         // Cleanup
         inFile.close();

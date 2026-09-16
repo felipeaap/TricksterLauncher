@@ -76,11 +76,67 @@ namespace
 
         return (status == ERROR_SUCCESS);
     }
+
+    std::string ReadQuality(HKEY hKey, const wchar_t* valueName, const std::string& defaultValue) noexcept
+    {
+        DWORD qualDword = 0;
+        DWORD type = 0;
+        DWORD size = sizeof(qualDword);
+        LONG status = RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(&qualDword), &size);
+        if (status == ERROR_SUCCESS)
+        {
+            if (type == REG_DWORD)
+            {
+                if (qualDword >= 95) return "Very High";
+                if (qualDword >= 80) return "High";
+                if (qualDword >= 65) return "Middle";
+                return "Low";
+            }
+            if (type == REG_SZ || type == REG_EXPAND_SZ)
+            {
+                return ReadString(hKey, valueName, defaultValue);
+            }
+        }
+        return defaultValue;
+    }
+
+    DWORD QualityToDword(const std::string& quality) noexcept
+    {
+        if (_stricmp(quality.c_str(), "Very High") == 0) return 100;
+        if (_stricmp(quality.c_str(), "High") == 0) return 85;
+        if (_stricmp(quality.c_str(), "Middle") == 0) return 70;
+        return 50;
+    }
 }
 
 const std::vector<ResolutionOption>& GameSettings::GetSupportedResolutions() noexcept
 {
     return s_resolutions;
+}
+
+ResolutionOption GameSettings::GetSuggestedResolution() noexcept
+{
+    const int screenW = GetSystemMetrics(SM_CXSCREEN);
+    const int screenH = GetSystemMetrics(SM_CYSCREEN);
+
+    const auto& resList = GetSupportedResolutions();
+
+    // 1. Check exact match
+    for (const auto& r : resList)
+    {
+        if (r.width == screenW && r.height == screenH)
+            return r;
+    }
+
+    // 2. Check closest supported resolution that fits within monitor screen
+    for (auto it = resList.rbegin(); it != resList.rend(); ++it)
+    {
+        if (it->width <= screenW && it->height <= screenH)
+            return *it;
+    }
+
+    // 3. Fallback to default (1024x768)
+    return (resList.size() > 1) ? resList[1] : resList[0];
 }
 
 GameConfig GameSettings::GetDefaults() noexcept
@@ -93,9 +149,9 @@ GameConfig GameSettings::GetDefaults() noexcept
     cfg.soundFrequency = 44100;
     cfg.soundBit = 16;
     cfg.soundStereo = true;
-    cfg.sample2D = 32;
-    cfg.sample3D = 32;
-    cfg.streamSample = 32;
+    cfg.sample2D = 8;
+    cfg.sample3D = 8;
+    cfg.streamSample = 2;
     cfg.use3dEffect = true;
     cfg.useMapEffect = true;
     cfg.captureFormat = "JPG";
@@ -117,7 +173,7 @@ GameConfig GameSettings::Load() noexcept
 
     if (status != ERROR_SUCCESS)
     {
-        Logger::Log("GameSettings: Key HKCU\\Software\\Trickster_NT does not exist yet; using default settings.");
+        Logger::Log("GameSettings: Key HKCU\\SOFTWARE\\Ntreev\\Trickster_NT\\Setup does not exist yet; using default settings.");
         return cfg;
     }
 
@@ -137,34 +193,15 @@ GameConfig GameSettings::Load() noexcept
     cfg.useMapEffect = (ReadDword(hKey, L"UseMapEffect", cfg.useMapEffect ? 1 : 0) != 0);
 
     cfg.captureFormat = ReadString(hKey, L"CaptureScreenFormat", cfg.captureFormat);
-    cfg.captureQuality = ReadString(hKey, L"CaptureScreenJPGQuality", cfg.captureQuality);
+    cfg.captureQuality = ReadQuality(hKey, L"CaptureScreenJPGQuality", cfg.captureQuality);
 
     RegCloseKey(hKey);
     return cfg;
 }
 
-bool GameSettings::Save(const GameConfig& config) noexcept
+static bool WriteAllValues(HKEY hKey, const GameConfig& config) noexcept
 {
-    HKEY hKey = nullptr;
-    DWORD disposition = 0;
-
-    LONG status = RegCreateKeyExW(
-        HKEY_CURRENT_USER,
-        GetRegistrySubKey(),
-        0,
-        nullptr,
-        REG_OPTION_NON_VOLATILE,
-        KEY_WRITE | KEY_READ,
-        nullptr,
-        &hKey,
-        &disposition);
-
-    if (status != ERROR_SUCCESS || !hKey)
-    {
-        Logger::LogError("GameSettings: Failed to open or create registry key HKCU\\Software\\Trickster_NT.");
-        return false;
-    }
-
+    if (!hKey) return false;
     bool success = true;
     success &= WriteDword(hKey, L"widthPixel", static_cast<DWORD>(config.widthPixel));
     success &= WriteDword(hKey, L"heightPixel", static_cast<DWORD>(config.heightPixel));
@@ -174,26 +211,71 @@ bool GameSettings::Save(const GameConfig& config) noexcept
     success &= WriteDword(hKey, L"SoundFrequency", static_cast<DWORD>(config.soundFrequency));
     success &= WriteDword(hKey, L"SoundBit", static_cast<DWORD>(config.soundBit));
     success &= WriteDword(hKey, L"SoundStereo", config.soundStereo ? 1 : 0);
-    success &= WriteDword(hKey, L"2DSample", static_cast<DWORD>(config.sample2D));
-    success &= WriteDword(hKey, L"3DSample", static_cast<DWORD>(config.sample3D));
-    success &= WriteDword(hKey, L"StreamSample", static_cast<DWORD>(config.streamSample));
+    success &= WriteDword(hKey, L"2DSample", 8);
+    success &= WriteDword(hKey, L"3DSample", 8);
+    success &= WriteDword(hKey, L"StreamSample", 2);
 
     success &= WriteDword(hKey, L"Use3DEffect", config.use3dEffect ? 1 : 0);
     success &= WriteDword(hKey, L"UseMapEffect", config.useMapEffect ? 1 : 0);
 
     success &= WriteString(hKey, L"CaptureScreenFormat", config.captureFormat);
-    success &= WriteString(hKey, L"CaptureScreenJPGQuality", config.captureQuality);
+    success &= WriteDword(hKey, L"CaptureScreenJPGQuality", QualityToDword(config.captureQuality));
 
-    RegCloseKey(hKey);
+    RegFlushKey(hKey);
+    return success;
+}
 
-    if (success)
+static bool TrySaveToKey(HKEY root, const wchar_t* subKey, REGSAM accessFlags, const GameConfig& config) noexcept
+{
+    HKEY hKey = nullptr;
+    DWORD disposition = 0;
+    LONG status = RegCreateKeyExW(
+        root,
+        subKey,
+        0,
+        nullptr,
+        REG_OPTION_NON_VOLATILE,
+        accessFlags,
+        nullptr,
+        &hKey,
+        &disposition);
+
+    if (status == ERROR_SUCCESS && hKey)
     {
-        Logger::Log("GameSettings: Successfully saved settings to HKCU\\Software\\Trickster_NT.");
+        bool ok = WriteAllValues(hKey, config);
+        RegCloseKey(hKey);
+        return ok;
+    }
+    return false;
+}
+
+bool GameSettings::Save(const GameConfig& config) noexcept
+{
+    bool hkcuOk = false;
+
+    // 1. Try standard HKCU with KEY_SET_VALUE | KEY_QUERY_VALUE | KEY_CREATE_SUB_KEY
+    hkcuOk = TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_SET_VALUE | KEY_QUERY_VALUE | KEY_CREATE_SUB_KEY, config);
+    if (!hkcuOk)
+        hkcuOk = TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_ALL_ACCESS, config);
+    if (!hkcuOk)
+        hkcuOk = TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_WRITE, config);
+
+    // 2. Also try with explicit 32-bit and 64-bit registry flags for HKCU
+    TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_WOW64_32KEY, config);
+    TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_WOW64_64KEY, config);
+
+    // 3. Also sync to HKLM WOW6432Node if available
+    TrySaveToKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Ntreev\\Trickster_NT\\Setup", KEY_SET_VALUE | KEY_CREATE_SUB_KEY, config);
+    TrySaveToKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Ntreev\\Trickster_NT\\Setup", KEY_SET_VALUE | KEY_CREATE_SUB_KEY, config);
+
+    if (hkcuOk)
+    {
+        Logger::Log("GameSettings: Successfully saved settings to HKCU\\SOFTWARE\\Ntreev\\Trickster_NT\\Setup (" + std::to_string(config.widthPixel) + "x" + std::to_string(config.heightPixel) + ", fs=" + std::to_string(config.fullScreen ? 1 : 0) + ").");
     }
     else
     {
-        Logger::LogError("GameSettings: Errors occurred while writing values to HKCU\\Software\\Trickster_NT.");
+        Logger::LogError("GameSettings: Errors occurred while writing values to HKCU\\SOFTWARE\\Ntreev\\Trickster_NT\\Setup.");
     }
 
-    return success;
+    return hkcuOk;
 }

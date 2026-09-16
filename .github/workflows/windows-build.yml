@@ -40,15 +40,34 @@ jobs:
       - name: Package Release Artifacts
         if: success()
         run: |
+          # 1. Launcher Client Package
           New-Item -ItemType Directory -Force -Path "Output\ReleasePackage" | Out-Null
           Copy-Item "Output\Trickster Launcher\Splash.exe" "Output\ReleasePackage\"
           Copy-Item "Output\Trickster Launcher\LauncherUpdater.exe" "Output\ReleasePackage\"
           Copy-Item "config.example.json" "Output\ReleasePackage\"
-          
           Compress-Archive -Path "Output\ReleasePackage\*" -DestinationPath "Output\TricksterLauncher-win32.zip" -Force
+
+          # 2. FileListGen Tool Package
           Compress-Archive -Path "Output\FileListGen\FileListGen.exe" -DestinationPath "Output\FileListGen-win32.zip" -Force
 
-          Get-FileHash -Algorithm SHA256 "Output\TricksterLauncher-win32.zip", "Output\FileListGen-win32.zip" |
+          # 3. Patch Server Package
+          New-Item -ItemType Directory -Force -Path "Output\PatchServer" | Out-Null
+          Copy-Item "Output\Trickster Launcher\Splash.exe" "Output\PatchServer\"
+          Copy-Item "Output\FileListGen\FileListGen.exe" "Output\PatchServer\"
+          Copy-Item "server\auth.php" "Output\PatchServer\"
+          
+          Push-Location "Output\PatchServer"
+          try {
+            & ".\FileListGen.exe"
+          }
+          finally {
+            Pop-Location
+          }
+
+          Compress-Archive -Path "Output\PatchServer\*" -DestinationPath "Output\PatchServer-deploy.zip" -Force
+
+          # 4. SHA-256 Checksums
+          Get-FileHash -Algorithm SHA256 "Output\TricksterLauncher-win32.zip", "Output\FileListGen-win32.zip", "Output\PatchServer-deploy.zip" |
             ForEach-Object { "$($_.Hash)  $([System.IO.Path]::GetFileName($_.Path))" } |
             Set-Content "Output\SHA256SUMS.txt"
 
@@ -68,6 +87,14 @@ jobs:
           path: Output/FileListGen-win32.zip
           retention-days: 30
 
+      - name: Upload PatchServer Zip
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PatchServer-deploy
+          path: Output/PatchServer-deploy.zip
+          retention-days: 30
+
       - name: Upload Checksums
         if: success()
         uses: actions/upload-artifact@v4
@@ -83,6 +110,7 @@ jobs:
           files: |
             Output/TricksterLauncher-win32.zip
             Output/FileListGen-win32.zip
+            Output/PatchServer-deploy.zip
             Output/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -412,6 +412,78 @@ bool LauncherView::ModernButton(
     return pressedResult && !isLocked;
 }
 
+static bool YellowPillButton(const char* id, const char* label, const ImVec2& size) noexcept
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::PushID(id);
+
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImVec2 p1(p0.x + size.x, p0.y + size.y);
+
+    ImGui::InvisibleButton(id, size);
+    const bool hovered = ImGui::IsItemHovered();
+    const bool active = ImGui::IsItemActive();
+    const bool pressed = ImGui::IsItemClicked();
+
+    if (hovered)
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+    const float t = static_cast<float>(ImGui::GetTime());
+    const float yOffset = active ? 1.0f : 0.0f;
+    const float rounding = size.y * 0.5f;
+
+    ImVec2 drawP0 = ImVec2(p0.x, p0.y + yOffset);
+    ImVec2 drawP1 = ImVec2(p1.x, p1.y + yOffset);
+
+    // Warm golden glow on hover
+    if (hovered && !active)
+    {
+        const float pulseAlpha = (sinf(t * 5.0f) * 0.5f + 0.5f) * 60.0f + 70.0f;
+        dl->AddRect(
+            ImVec2(drawP0.x - 2.0f, drawP0.y - 2.0f),
+            ImVec2(drawP1.x + 2.0f, drawP1.y + 2.0f),
+            IM_COL32(245, 158, 11, static_cast<int>(pulseAlpha)),
+            rounding + 2.0f, 0, 1.6f);
+    }
+
+    // Shadow
+    const float shadowH = active ? 1.0f : 2.5f;
+    dl->AddRectFilled(
+        ImVec2(p0.x + 1.0f, p0.y + 1.5f),
+        ImVec2(p1.x - 1.0f, p1.y + shadowH),
+        IM_COL32(180, 83, 9, 50),
+        rounding);
+
+    // Yellow / Amber Gradient
+    const ImU32 colTop = hovered ? IM_COL32(254, 240, 138, 255) : IM_COL32(253, 224, 71, 255);    // #fef08a / #fde047
+    const ImU32 colBottom = hovered ? IM_COL32(245, 158, 11, 255) : IM_COL32(217, 119, 6, 255); // #f59e0b / #d97706
+    const ImU32 colBorder = hovered ? IM_COL32(245, 158, 11, 255) : IM_COL32(202, 138, 4, 255);
+
+    dl->AddRectFilled(drawP0, drawP1, colBottom, rounding);
+    dl->AddRectFilled(drawP0, ImVec2(drawP1.x, drawP0.y + size.y * 0.5f), colTop, rounding, ImDrawFlags_RoundCornersTop);
+
+    // Top sheen
+    dl->AddRectFilled(drawP0, ImVec2(drawP1.x, drawP0.y + size.y * 0.45f), IM_COL32(255, 255, 255, hovered ? 70 : 45), rounding, ImDrawFlags_RoundCornersTop);
+
+    // Border
+    dl->AddRect(drawP0, drawP1, colBorder, rounding, 0, 1.2f);
+
+    // Text (Dark warm navy/brown for ultra clear contrast)
+    if (label && *label)
+    {
+        const ImVec2 textSize = ImGui::CalcTextSize(label);
+        const ImVec2 textPos(
+            p0.x + (size.x - textSize.x) * 0.5f,
+            p0.y + (size.y - textSize.y) * 0.5f + yOffset);
+
+        dl->AddText(ImVec2(textPos.x + 0.5f, textPos.y + 0.5f), IM_COL32(255, 255, 255, 140), label);
+        dl->AddText(textPos, IM_COL32(69, 26, 3, 255), label);
+    }
+
+    ImGui::PopID();
+    return pressed;
+}
+
 void LauncherView::RenderLink(
     const char* label,
     const char* url,
@@ -1008,449 +1080,14 @@ void LauncherView::RenderLoginForm(
     }
 }
 
-void LauncherView::OpenSettings() noexcept
-{
-    pendingSettings_ = GameSettings::Load();
-    showSettingsModal_ = true;
-    settingsToastTimer_ = 0.0f;
-}
 
-void LauncherView::RenderSettingsModal(const ImVec2& winSize) noexcept
-{
-    ImGuiIO& io = ImGui::GetIO();
-    float dt = io.DeltaTime;
-    if (dt <= 0.0f) dt = 1.0f / 60.0f;
-    if (dt > 0.1f) dt = 0.1f;
-
-    const float targetAnim = showSettingsModal_ ? 1.0f : 0.0f;
-    const float lerpSpeed = 16.0f;
-    const float lerpFactor = 1.0f - expf(-lerpSpeed * dt);
-    settingsModalAnim_ += (targetAnim - settingsModalAnim_) * lerpFactor;
-    if (fabsf(settingsModalAnim_ - targetAnim) < 0.001f)
-        settingsModalAnim_ = targetAnim;
-
-    if (settingsToastTimer_ > 0.0f)
-        settingsToastTimer_ = (std::max)(0.0f, settingsToastTimer_ - dt);
-
-    if (settingsModalAnim_ <= 0.001f)
-        return;
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-
-    // 1. Smooth Dark Dim Backdrop
-    const int backdropAlpha = static_cast<int>(180.0f * settingsModalAnim_);
-    dl->AddRectFilled(
-        ImVec2(0, 0),
-        winSize,
-        IM_COL32(15, 23, 42, backdropAlpha));
-
-    // 2. Modal Card Geometry
-    const float modalW = 492.0f;
-    const float modalH = 432.0f;
-    const float modalX = (winSize.x - modalW) * 0.5f;
-    const float modalY = (winSize.y - modalH) * 0.5f;
-    const ImVec2 cardP0(modalX, modalY);
-    const ImVec2 cardP1(modalX + modalW, modalY + modalH);
-    const float cardRounding = 12.0f;
-
-    // Card Outer Shadow
-    dl->AddRectFilled(
-        ImVec2(cardP0.x + 2.0f, cardP0.y + 4.0f),
-        ImVec2(cardP1.x + 2.0f, cardP1.y + 6.0f),
-        IM_COL32(0, 0, 0, static_cast<int>(70.0f * settingsModalAnim_)),
-        cardRounding);
-
-    // Card Background
-    dl->AddRectFilled(cardP0, cardP1, IM_COL32(255, 255, 255, 255), cardRounding);
-
-    // Header Background
-    const float headerH = 46.0f;
-    dl->AddRectFilled(
-        cardP0,
-        ImVec2(cardP1.x, cardP0.y + headerH),
-        IM_COL32(240, 246, 252, 255),
-        cardRounding,
-        ImDrawFlags_RoundCornersTop);
-    dl->AddLine(
-        ImVec2(cardP0.x, cardP0.y + headerH),
-        ImVec2(cardP1.x, cardP0.y + headerH),
-        IM_COL32(218, 228, 239, 255),
-        1.0f);
-
-    // Header Title
-    if (fontBold_) ImGui::PushFont(fontBold_);
-    dl->AddText(
-        ImVec2(cardP0.x + 18.0f, cardP0.y + 8.0f),
-        IM_COL32(15, 23, 42, 255),
-        lang::GetString("settings_title").c_str());
-    if (fontBold_) ImGui::PopFont();
-
-    if (fontSmall_) ImGui::PushFont(fontSmall_);
-    dl->AddText(
-        ImVec2(cardP0.x + 18.0f, cardP0.y + 26.0f),
-        IM_COL32(100, 116, 139, 255),
-        "HKCU\\Software\\Trickster_NT");
-    if (fontSmall_) ImGui::PopFont();
-
-    // Close 'X' Button at top-right of modal
-    ImGui::SetCursorPos(ImVec2(modalX + modalW - 36.0f, modalY + 9.0f));
-    if (ModernButton("##settings_close_x", "X", ImVec2(28.0f, 28.0f), false, ButtonIcon::None, IM_COL32(220, 38, 38, 255)))
-    {
-        showSettingsModal_ = false;
-    }
-
-    // 3. Tab Pill Switchers
-    const float tabY = modalY + headerH + 10.0f;
-    const float tabH = 30.0f;
-    const float tabW = (modalW - 36.0f - 16.0f) / 3.0f;
-
-    const std::string tabTitles[3] = {
-        lang::GetString("settings_tab_video"),
-        lang::GetString("settings_tab_audio"),
-        lang::GetString("settings_tab_graphics")
-    };
-
-    if (fontSmall_) ImGui::PushFont(fontSmall_);
-    for (int i = 0; i < 3; ++i)
-    {
-        const float tabX = modalX + 18.0f + i * (tabW + 8.0f);
-        ImGui::SetCursorPos(ImVec2(tabX, tabY));
-        const bool isActiveTab = (settingsActiveTab_ == i);
-        const std::string tabId = "##tab_btn_" + std::to_string(i);
-
-        ImU32 tabAccent = isActiveTab ? IM_COL32(37, 99, 235, 255) : IM_COL32(226, 232, 240, 255);
-        if (ModernButton(tabId.c_str(), tabTitles[i].c_str(), ImVec2(tabW, tabH), false, ButtonIcon::None, tabAccent))
-        {
-            settingsActiveTab_ = i;
-        }
-    }
-    if (fontSmall_) ImGui::PopFont();
-
-    // 4. Content Area
-    const float contentX = modalX + 18.0f;
-    const float contentY = tabY + tabH + 12.0f;
-    const float contentW = modalW - 36.0f;
-    const float contentH = 250.0f;
-
-    // Content container card
-    dl->AddRectFilled(
-        ImVec2(contentX, contentY),
-        ImVec2(contentX + contentW, contentY + contentH),
-        IM_COL32(248, 250, 252, 255),
-        8.0f);
-    dl->AddRect(
-        ImVec2(contentX, contentY),
-        ImVec2(contentX + contentW, contentY + contentH),
-        IM_COL32(226, 232, 240, 255),
-        8.0f,
-        0,
-        1.0f);
-
-    // Style inputs within content
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(255, 255, 255, 255));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(241, 245, 249, 255));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(230, 240, 255, 255));
-    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(203, 213, 225, 255));
-    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(15, 23, 42, 255));
-    ImGui::PushStyleColor(ImGuiCol_CheckMark, IM_COL32(37, 99, 235, 255));
-    ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(220, 238, 253, 255));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(190, 225, 250, 255));
-
-    // Tab Contents
-    if (settingsActiveTab_ == 0)
-    {
-        // ── Video & Display ──
-        float curY = contentY + 16.0f;
-
-        // Resolution
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontBold_) ImGui::PushFont(fontBold_);
-        ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_resolution").c_str());
-        if (fontBold_) ImGui::PopFont();
-        curY += 24.0f;
-
-        const auto& resolutions = GameSettings::GetSupportedResolutions();
-        int currentResIdx = 1; // Default 1024x768
-        for (size_t i = 0; i < resolutions.size(); ++i)
-        {
-            if (resolutions[i].width == pendingSettings_.widthPixel &&
-                resolutions[i].height == pendingSettings_.heightPixel)
-            {
-                currentResIdx = static_cast<int>(i);
-                break;
-            }
-        }
-
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        ImGui::SetNextItemWidth(contentW - 32.0f);
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        if (ImGui::BeginCombo("##resolution_combo", resolutions[currentResIdx].label.c_str()))
-        {
-            for (size_t i = 0; i < resolutions.size(); ++i)
-            {
-                const bool isSelected = (currentResIdx == static_cast<int>(i));
-                if (ImGui::Selectable(resolutions[i].label.c_str(), isSelected))
-                {
-                    pendingSettings_.widthPixel = resolutions[i].width;
-                    pendingSettings_.heightPixel = resolutions[i].height;
-                }
-                if (isSelected)
-                    ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-        if (fontRegular_) ImGui::PopFont();
-        curY += 40.0f;
-
-        // Full Screen
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        ImGui::Checkbox(lang::GetString("settings_fullscreen").c_str(), &pendingSettings_.fullScreen);
-        if (fontRegular_) ImGui::PopFont();
-        curY += 34.0f;
-
-        // Visual helper note
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontSmall_) ImGui::PushFont(fontSmall_);
-        ImGui::TextColored(
-            ImVec4(0.40f, 0.48f, 0.58f, 1.0f),
-            "Tip: Select 1024x768 for classic 4:3 or 1280x720 / 1920x1080\nfor widescreen monitors.");
-        if (fontSmall_) ImGui::PopFont();
-    }
-    else if (settingsActiveTab_ == 1)
-    {
-        // ── Audio ──
-        float curY = contentY + 16.0f;
-
-        // Enable sound
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        ImGui::Checkbox(lang::GetString("settings_sound_enable").c_str(), &pendingSettings_.useSound);
-        curY += 32.0f;
-
-        // Stereo
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        ImGui::Checkbox(lang::GetString("settings_sound_stereo").c_str(), &pendingSettings_.soundStereo);
-        if (fontRegular_) ImGui::PopFont();
-        curY += 36.0f;
-
-        // Frequency & Bit Depth side-by-side
-        const float halfColW = (contentW - 40.0f) * 0.5f;
-
-        // Frequency
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontBold_) ImGui::PushFont(fontBold_);
-        ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_sound_freq").c_str());
-        if (fontBold_) ImGui::PopFont();
-
-        // Bit depth
-        ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-        if (fontBold_) ImGui::PushFont(fontBold_);
-        ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_sound_bit").c_str());
-        if (fontBold_) ImGui::PopFont();
-        curY += 22.0f;
-
-        // Frequency combo
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        ImGui::SetNextItemWidth(halfColW);
-        const char* freqLabels[2] = { "44,100 Hz (High)", "22,050 Hz (Low)" };
-        int freqIdx = (pendingSettings_.soundFrequency == 22050) ? 1 : 0;
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        if (ImGui::BeginCombo("##freq_combo", freqLabels[freqIdx]))
-        {
-            if (ImGui::Selectable(freqLabels[0], freqIdx == 0)) pendingSettings_.soundFrequency = 44100;
-            if (ImGui::Selectable(freqLabels[1], freqIdx == 1)) pendingSettings_.soundFrequency = 22050;
-            ImGui::EndCombo();
-        }
-
-        // Bit Depth combo
-        ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-        ImGui::SetNextItemWidth(halfColW);
-        const char* bitLabels[2] = { "16-Bit (High Quality)", "8-Bit (Standard)" };
-        int bitIdx = (pendingSettings_.soundBit == 8) ? 1 : 0;
-        if (ImGui::BeginCombo("##bit_combo", bitLabels[bitIdx]))
-        {
-            if (ImGui::Selectable(bitLabels[0], bitIdx == 0)) pendingSettings_.soundBit = 16;
-            if (ImGui::Selectable(bitLabels[1], bitIdx == 1)) pendingSettings_.soundBit = 8;
-            ImGui::EndCombo();
-        }
-        if (fontRegular_) ImGui::PopFont();
-        curY += 38.0f;
-
-        // Max Channels
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontBold_) ImGui::PushFont(fontBold_);
-        ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_sound_channels").c_str());
-        if (fontBold_) ImGui::PopFont();
-        curY += 22.0f;
-
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        ImGui::SetNextItemWidth(contentW - 32.0f);
-        const int channelValues[4] = { 48, 32, 16, 8 };
-        const char* channelLabels[4] = { "48 Channels (High)", "32 Channels (Default)", "16 Channels", "8 Channels" };
-        int chanIdx = 1;
-        for (int c = 0; c < 4; ++c)
-        {
-            if (pendingSettings_.sample2D == channelValues[c]) { chanIdx = c; break; }
-        }
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        if (ImGui::BeginCombo("##chan_combo", channelLabels[chanIdx]))
-        {
-            for (int c = 0; c < 4; ++c)
-            {
-                if (ImGui::Selectable(channelLabels[c], chanIdx == c))
-                {
-                    pendingSettings_.sample2D = channelValues[c];
-                    pendingSettings_.sample3D = channelValues[c];
-                    pendingSettings_.streamSample = channelValues[c];
-                }
-            }
-            ImGui::EndCombo();
-        }
-        if (fontRegular_) ImGui::PopFont();
-    }
-    else if (settingsActiveTab_ == 2)
-    {
-        // ── Graphics & Capture ──
-        float curY = contentY + 16.0f;
-
-        // 3D & Map effects
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        ImGui::Checkbox(lang::GetString("settings_3d_effect").c_str(), &pendingSettings_.use3dEffect);
-        curY += 30.0f;
-
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        ImGui::Checkbox(lang::GetString("settings_map_effect").c_str(), &pendingSettings_.useMapEffect);
-        if (fontRegular_) ImGui::PopFont();
-        curY += 36.0f;
-
-        const float halfColW = (contentW - 40.0f) * 0.5f;
-
-        // Screenshot Format
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        if (fontBold_) ImGui::PushFont(fontBold_);
-        ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_capture_format").c_str());
-        if (fontBold_) ImGui::PopFont();
-
-        // JPEG Quality
-        ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-        if (fontBold_) ImGui::PushFont(fontBold_);
-        ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_capture_quality").c_str());
-        if (fontBold_) ImGui::PopFont();
-        curY += 22.0f;
-
-        // Format Combo
-        ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-        ImGui::SetNextItemWidth(halfColW);
-        const char* fmtLabels[2] = { "JPG", "BMP" };
-        int fmtIdx = (_stricmp(pendingSettings_.captureFormat.c_str(), "BMP") == 0) ? 1 : 0;
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        if (ImGui::BeginCombo("##fmt_combo", fmtLabels[fmtIdx]))
-        {
-            if (ImGui::Selectable(fmtLabels[0], fmtIdx == 0)) pendingSettings_.captureFormat = "JPG";
-            if (ImGui::Selectable(fmtLabels[1], fmtIdx == 1)) pendingSettings_.captureFormat = "BMP";
-            ImGui::EndCombo();
-        }
-
-        // Quality Combo
-        ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-        ImGui::SetNextItemWidth(halfColW);
-        const char* qualLabels[4] = { "Low", "Middle", "High", "Very High" };
-        int qualIdx = 3; // Default Very High
-        for (int q = 0; q < 4; ++q)
-        {
-            if (_stricmp(pendingSettings_.captureQuality.c_str(), qualLabels[q]) == 0)
-            {
-                qualIdx = q;
-                break;
-            }
-        }
-        if (ImGui::BeginCombo("##qual_combo", qualLabels[qualIdx]))
-        {
-            for (int q = 0; q < 4; ++q)
-            {
-                if (ImGui::Selectable(qualLabels[q], qualIdx == q))
-                    pendingSettings_.captureQuality = qualLabels[q];
-            }
-            ImGui::EndCombo();
-        }
-        if (fontRegular_) ImGui::PopFont();
-    }
-
-    ImGui::PopStyleColor(8);
-    ImGui::PopStyleVar(2);
-
-    // 5. Modal Footer Action Bar
-    const float footerY = modalY + modalH - 44.0f;
-
-    // Toast notification when saved
-    if (settingsToastTimer_ > 0.0f)
-    {
-        if (fontSmall_) ImGui::PushFont(fontSmall_);
-        dl->AddText(
-            ImVec2(modalX + 18.0f, footerY - 18.0f),
-            IM_COL32(16, 185, 129, 255),
-            lang::GetString("settings_saved_success").c_str());
-        if (fontSmall_) ImGui::PopFont();
-    }
-
-    // Button: DEFAULTS
-    ImGui::SetCursorPos(ImVec2(modalX + 18.0f, footerY));
-    if (fontSmall_) ImGui::PushFont(fontSmall_);
-    if (ModernButton(
-            "##btn_settings_defaults",
-            lang::GetString("settings_defaults").c_str(),
-            ImVec2(90.0f, 32.0f),
-            false,
-            ButtonIcon::None,
-            IM_COL32(148, 163, 184, 255)))
-    {
-        pendingSettings_ = GameSettings::GetDefaults();
-    }
-    if (fontSmall_) ImGui::PopFont();
-
-    // Button: CANCEL
-    ImGui::SetCursorPos(ImVec2(modalX + modalW - 206.0f, footerY));
-    if (fontSmall_) ImGui::PushFont(fontSmall_);
-    if (ModernButton(
-            "##btn_settings_cancel",
-            lang::GetString("settings_cancel").c_str(),
-            ImVec2(88.0f, 32.0f),
-            false,
-            ButtonIcon::Exit,
-            IM_COL32(148, 163, 184, 255)))
-    {
-        showSettingsModal_ = false;
-    }
-    if (fontSmall_) ImGui::PopFont();
-
-    // Button: SAVE (Royal Blue CTA)
-    ImGui::SetCursorPos(ImVec2(modalX + modalW - 108.0f, footerY));
-    if (fontBold_) ImGui::PushFont(fontBold_);
-    if (ModernButton(
-            "##btn_settings_save",
-            lang::GetString("settings_save").c_str(),
-            ImVec2(90.0f, 32.0f),
-            false,
-            ButtonIcon::Check,
-            IM_COL32(37, 99, 235, 255),
-            true))
-    {
-        if (GameSettings::Save(pendingSettings_))
-        {
-            settingsToastTimer_ = 3.0f;
-        }
-    }
-    if (fontBold_) ImGui::PopFont();
-}
 
 void LauncherView::Render(
     const LauncherViewState& state,
     const LauncherViewEvents& events) noexcept
 {
+    ProcessPendingTextureUploads();
+
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos({ 0, 0 });
     ImGui::SetNextWindowSize({ static_cast<float>(kWidth), static_cast<float>(kHeight) });
@@ -1469,6 +1106,8 @@ void LauncherView::Render(
         animFileProgress_ = state.fileProgress;
     if (fabsf(animTotalProgress_ - state.totalProgress) < 0.0005f)
         animTotalProgress_ = state.totalProgress;
+
+    const bool modalActive = setupModal_.IsOpen();
 
     bool showWindow = true;
     bool opened = ImGui::Begin(
@@ -1597,45 +1236,50 @@ void LauncherView::Render(
         if (fontSmall_) ImGui::PopFont();
 
         // Minimize Button ("-")
+        const ImVec2 minBtnSize(26.0f, 22.0f);
         ImGui::SetCursorPos(ImVec2(winSize.x - 64, 6));
         ImGui::PushID("##title_min");
-        if (ImGui::InvisibleButton("##btn_min", ImVec2(26, 22)))
+        const bool minClicked = ImGui::InvisibleButton("##btn_min", minBtnSize);
+        if (!modalActive && minClicked)
         {
             if (events.onMinimizeClicked)
                 events.onMinimizeClicked();
         }
-        bool minHovered = ImGui::IsItemHovered();
-        ImVec2 minP0 = ImGui::GetItemRectMin();
-        ImVec2 minP1 = ImGui::GetItemRectMax();
+        const bool minHovered = !modalActive && ImGui::IsItemHovered();
+        const ImVec2 minP0 = ImGui::GetItemRectMin();
+        const ImVec2 minP1 = ImGui::GetItemRectMax();
         if (minHovered)
             dl->AddRectFilled(minP0, minP1, IM_COL32(226, 232, 240, 240), 6.0f);
         dl->AddLine(ImVec2(minP0.x + 7, minP0.y + 11), ImVec2(minP1.x - 7, minP0.y + 11), IM_COL32(51, 65, 85, 240), 1.8f);
         ImGui::PopID();
 
         // Close Button ("✕")
+        const ImVec2 closeBtnSize(26.0f, 22.0f);
         ImGui::SetCursorPos(ImVec2(winSize.x - 34, 6));
         ImGui::PushID("##title_close");
-        if (ImGui::InvisibleButton("##btn_close", ImVec2(26, 22)))
+        const bool closeClicked = ImGui::InvisibleButton("##btn_close", closeBtnSize);
+        if (!modalActive && closeClicked)
         {
             if (events.onExitClicked)
                 events.onExitClicked();
             else
                 shouldClose_ = true;
         }
-        bool closeHovered = ImGui::IsItemHovered();
-        ImVec2 closeP0 = ImGui::GetItemRectMin();
-        ImVec2 closeP1 = ImGui::GetItemRectMax();
+        const bool closeHovered = !modalActive && ImGui::IsItemHovered();
+        const ImVec2 closeP0 = ImGui::GetItemRectMin();
+        const ImVec2 closeP1 = ImGui::GetItemRectMax();
         if (closeHovered)
             dl->AddRectFilled(closeP0, closeP1, IM_COL32(244, 63, 94, 240), 6.0f);
+        const ImU32 closeIconCol = closeHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(51, 65, 85, 240);
         dl->AddLine(
             ImVec2(closeP0.x + 8, closeP0.y + 6),
             ImVec2(closeP1.x - 8, closeP1.y - 6),
-            closeHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(51, 65, 85, 240),
+            closeIconCol,
             1.8f);
         dl->AddLine(
             ImVec2(closeP1.x - 8, closeP0.y + 6),
             ImVec2(closeP0.x + 8, closeP1.y - 6),
-            closeHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(51, 65, 85, 240),
+            closeIconCol,
             1.8f);
         ImGui::PopID();
 
@@ -1788,7 +1432,7 @@ void LauncherView::Render(
 
             // Primary Action: Big Game Start Button (Transitions to Login Form on click)
             ImGui::SetCursorPos(ImVec2(winSize.x - 146, bottomCardY + 24));
-            const bool gameLocked = !state.isGameEnabled;
+            const bool gameLocked = !state.isGameEnabled || modalActive;
             if (fontLarge_) ImGui::PushFont(fontLarge_);
             if (ModernButton(
                     "##play_btn",
@@ -1817,7 +1461,7 @@ void LauncherView::Render(
 
             // Button: Check Files
             ImGui::SetCursorPos(ImVec2(28, btnY));
-            const bool checkLocked = !state.isCheckEnabled;
+            const bool checkLocked = !state.isCheckEnabled || modalActive;
             if (ModernButton(
                     "##btn_check",
                     lang::GetString("launcher_check").c_str(),
@@ -1831,7 +1475,7 @@ void LauncherView::Render(
 
             // Button: Options
             ImGui::SetCursorPos(ImVec2(146, btnY));
-            const bool optionLocked = !state.isOptionEnabled;
+            const bool optionLocked = !state.isOptionEnabled || modalActive;
             if (ModernButton(
                     "##btn_options",
                     lang::GetString("launcher_options").c_str(),
@@ -1853,23 +1497,26 @@ void LauncherView::Render(
                     "##btn_exit",
                     lang::GetString("launcher_exit").c_str(),
                     ImVec2(btnW, btnH),
-                    false,
+                    modalActive,
                     ButtonIcon::Exit))
             {
-                if (events.onExitClicked)
-                    events.onExitClicked();
-                else
-                    shouldClose_ = true;
+                if (!modalActive)
+                {
+                    if (events.onExitClicked)
+                        events.onExitClicked();
+                    else
+                        shouldClose_ = true;
+                }
             }
 
             if (fontBold_) ImGui::PopFont();
         }
 
-        // ── Settings Modal Overlay ──
-        RenderSettingsModal(winSize);
-
         ImGui::End();
     }
+
+    // ── Setup Modal Layer (Dedicated independent overlay window) ──
+    setupModal_.Render(fontRegular_, fontBold_, fontSmall_, ImVec2(static_cast<float>(kWidth), static_cast<float>(kHeight)));
 
     if (!showWindow)
         shouldClose_ = true;
@@ -1883,184 +1530,284 @@ static UINT GetNextPowerOfTwo(UINT n) noexcept
     return pow;
 }
 
+void LauncherView::ProcessPendingTextureUploads() noexcept
+{
+    if (!d3dDevice_) return;
+
+    // ── Process Hero Texture Upload ──
+    std::unique_ptr<DecodedHeroData> heroData;
+    {
+        std::lock_guard<std::mutex> lock(heroMutex_);
+        if (pendingHero_)
+            heroData = std::move(pendingHero_);
+    }
+
+    if (heroData && !heroData->pixels.empty() && heroData->width > 0 && heroData->height > 0)
+    {
+        if (heroTexture_)
+        {
+            heroTexture_->Release();
+            heroTexture_ = nullptr;
+        }
+
+        const int width = heroData->width;
+        const int height = heroData->height;
+        const UINT texW = GetNextPowerOfTwo(static_cast<UINT>(width));
+        const UINT texH = GetNextPowerOfTwo(static_cast<UINT>(height));
+
+        LPDIRECT3DTEXTURE9 texture = nullptr;
+        HRESULT hr = d3dDevice_->CreateTexture(
+            texW, texH, 1,
+            D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+            &texture, nullptr);
+
+        if (FAILED(hr) || !texture)
+        {
+            hr = d3dDevice_->CreateTexture(
+                texW, texH, 1,
+                0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                &texture, nullptr);
+        }
+
+        if (SUCCEEDED(hr) && texture)
+        {
+            D3DLOCKED_RECT rect;
+            HRESULT lockHr = texture->LockRect(0, &rect, nullptr, D3DLOCK_DISCARD);
+            if (FAILED(lockHr))
+                lockHr = texture->LockRect(0, &rect, nullptr, 0);
+
+            if (SUCCEEDED(lockHr))
+            {
+                unsigned char* dest = static_cast<unsigned char*>(rect.pBits);
+                std::memset(dest, 0, rect.Pitch * texH);
+
+                const unsigned char* src = heroData->pixels.data();
+                for (int y = 0; y < height; ++y)
+                {
+                    unsigned char* rowDest = dest + y * rect.Pitch;
+                    const unsigned char* rowSrc = src + y * width * 4;
+                    for (int x = 0; x < width; ++x)
+                    {
+                        rowDest[x * 4 + 0] = rowSrc[x * 4 + 2]; // B
+                        rowDest[x * 4 + 1] = rowSrc[x * 4 + 1]; // G
+                        rowDest[x * 4 + 2] = rowSrc[x * 4 + 0]; // R
+                        rowDest[x * 4 + 3] = rowSrc[x * 4 + 3]; // A
+                    }
+                }
+                texture->UnlockRect(0);
+                heroTexture_ = texture;
+
+                constexpr float targetW = 506.0f;
+                constexpr float targetH = 330.0f;
+                constexpr float targetAspect = targetW / targetH;
+
+                const float imgW = static_cast<float>(width);
+                const float imgH = static_cast<float>(height);
+                const float imgAspect = imgW / imgH;
+
+                float cropX0 = 0.0f, cropY0 = 0.0f;
+                float cropX1 = imgW, cropY1 = imgH;
+
+                if (imgAspect > targetAspect)
+                {
+                    const float visibleW = imgH * targetAspect;
+                    const float offset = (imgW - visibleW) * 0.5f;
+                    cropX0 = offset;
+                    cropX1 = offset + visibleW;
+                }
+                else if (imgAspect < targetAspect)
+                {
+                    const float visibleH = imgW / targetAspect;
+                    const float offset = (imgH - visibleH) * 0.5f;
+                    cropY0 = offset;
+                    cropY1 = offset + visibleH;
+                }
+
+                heroTexUvMin_ = ImVec2(cropX0 / static_cast<float>(texW), cropY0 / static_cast<float>(texH));
+                heroTexUvMax_ = ImVec2(cropX1 / static_cast<float>(texW), cropY1 / static_cast<float>(texH));
+
+                Logger::Log("Hero texture uploaded to GPU successfully from '" + heroData->loadedPath + "' (" + std::to_string(width) + "x" + std::to_string(height) + ")");
+            }
+            else
+            {
+                texture->Release();
+            }
+        }
+    }
+
+    // ── Process Drill Texture Upload ──
+    std::unique_ptr<DecodedDrillData> drillData;
+    {
+        std::lock_guard<std::mutex> lock(drillMutex_);
+        if (pendingDrill_)
+            drillData = std::move(pendingDrill_);
+    }
+
+    if (drillData && !drillData->stitched.empty() && drillData->totalW > 0 && drillData->totalH > 0)
+    {
+        if (drillTexture_)
+        {
+            drillTexture_->Release();
+            drillTexture_ = nullptr;
+        }
+
+        const int totalW = drillData->totalW;
+        const int totalH = drillData->totalH;
+        const UINT texW = GetNextPowerOfTwo(static_cast<UINT>(totalW));
+        const UINT texH = GetNextPowerOfTwo(static_cast<UINT>(totalH));
+
+        LPDIRECT3DTEXTURE9 texture = nullptr;
+        HRESULT hr = d3dDevice_->CreateTexture(
+            texW, texH, 1,
+            D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+            &texture, nullptr);
+
+        if (FAILED(hr) || !texture)
+        {
+            hr = d3dDevice_->CreateTexture(
+                texW, texH, 1,
+                0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                &texture, nullptr);
+        }
+
+        if (SUCCEEDED(hr) && texture)
+        {
+            D3DLOCKED_RECT rect;
+            HRESULT lockHr = texture->LockRect(0, &rect, nullptr, D3DLOCK_DISCARD);
+            if (FAILED(lockHr))
+                lockHr = texture->LockRect(0, &rect, nullptr, 0);
+
+            if (SUCCEEDED(lockHr))
+            {
+                unsigned char* dest = static_cast<unsigned char*>(rect.pBits);
+                std::memset(dest, 0, rect.Pitch * texH);
+
+                const unsigned char* src = drillData->stitched.data();
+                for (int y = 0; y < totalH; ++y)
+                {
+                    unsigned char* rowDest = dest + y * rect.Pitch;
+                    const unsigned char* rowSrc = src + y * totalW * 4;
+                    for (int x = 0; x < totalW; ++x)
+                    {
+                        rowDest[x * 4 + 0] = rowSrc[x * 4 + 2]; // B
+                        rowDest[x * 4 + 1] = rowSrc[x * 4 + 1]; // G
+                        rowDest[x * 4 + 2] = rowSrc[x * 4 + 0]; // R
+                        rowDest[x * 4 + 3] = rowSrc[x * 4 + 3]; // A
+                    }
+                }
+                texture->UnlockRect(0);
+                drillTexture_ = texture;
+                drillTexW_ = texW;
+                drillTexH_ = texH;
+                drillCellW_ = static_cast<float>(drillData->maxW);
+                drillCellH_ = static_cast<float>(drillData->maxH);
+                drillFrameCount_ = drillData->frameCount;
+                if (!drillData->selectedDir.empty())
+                    selectedDrillDir_ = drillData->selectedDir;
+
+                Logger::Log("Drill texture uploaded to GPU successfully (" + std::to_string(totalW) + "x" + std::to_string(totalH) + ", frames=" + std::to_string(drillFrameCount_) + ")");
+            }
+            else
+            {
+                texture->Release();
+            }
+        }
+    }
+}
+
 void LauncherView::LoadHeroTexture(IDirect3DDevice9* device, const std::wstring& exeDir) noexcept
 {
-    if (!device) return;
-    if (heroTexture_) return;
+    if (device)
+        d3dDevice_ = device;
+
+    if (heroTexture_ || heroLoading_.load(std::memory_order_relaxed))
+        return;
 
     if (!exeDir.empty())
         heroExeDir_ = exeDir;
 
-    std::vector<std::filesystem::path> candidatePaths;
-    if (!heroExeDir_.empty())
+    heroLoading_.store(true, std::memory_order_release);
+
+    std::wstring searchDir = heroExeDir_;
+    std::thread([this, searchDir]()
     {
-        const std::filesystem::path dir(heroExeDir_);
-        const std::filesystem::path heroDir = dir / L"LauncherData" / L"assets" / L"hero";
-        candidatePaths.push_back(heroDir / L"hero.png");
-        candidatePaths.push_back(heroDir / L"hero.jpg");
-        candidatePaths.push_back(heroDir / L"hero.jpeg");
-        candidatePaths.push_back(heroDir / L"hero_banner.png");
-        candidatePaths.push_back(heroDir / L"hero_banner.jpg");
-        candidatePaths.push_back(dir / L"hero.png");
-        candidatePaths.push_back(dir / L"hero.jpg");
-        candidatePaths.push_back(dir / L"hero.jpeg");
-        candidatePaths.push_back(dir / L"hero_banner.png");
-        candidatePaths.push_back(dir / L"hero_banner.jpg");
-    }
-    candidatePaths.push_back(L"LauncherData/assets/hero/hero.png");
-    candidatePaths.push_back(L"LauncherData/assets/hero/hero.jpg");
-    candidatePaths.push_back(L"LauncherData/assets/hero/hero.jpeg");
-    candidatePaths.push_back(L"LauncherData/assets/hero/hero_banner.png");
-    candidatePaths.push_back(L"LauncherData/assets/hero/hero_banner.jpg");
-    candidatePaths.push_back(L"hero.png");
-    candidatePaths.push_back(L"hero.jpg");
-    candidatePaths.push_back(L"hero.jpeg");
-    candidatePaths.push_back(L"hero_banner.png");
-    candidatePaths.push_back(L"hero_banner.jpg");
-
-    int width = 0, height = 0, channels = 0;
-    unsigned char* data = nullptr;
-    std::string loadedPath;
-
-    for (const auto& p : candidatePaths)
-    {
-        if (!std::filesystem::exists(p))
-            continue;
-
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, p.c_str(), L"rb") == 0 && f)
+        std::vector<std::filesystem::path> candidatePaths;
+        if (!searchDir.empty())
         {
-            data = stbi_load_from_file(f, &width, &height, &channels, 4);
-            fclose(f);
-            if (data)
+            const std::filesystem::path dir(searchDir);
+            const std::filesystem::path heroDir = dir / L"LauncherData" / L"assets" / L"hero";
+            candidatePaths.push_back(heroDir / L"hero.png");
+            candidatePaths.push_back(heroDir / L"hero.jpg");
+            candidatePaths.push_back(heroDir / L"hero.jpeg");
+            candidatePaths.push_back(heroDir / L"hero_banner.png");
+            candidatePaths.push_back(heroDir / L"hero_banner.jpg");
+            candidatePaths.push_back(dir / L"hero.png");
+            candidatePaths.push_back(dir / L"hero.jpg");
+            candidatePaths.push_back(dir / L"hero.jpeg");
+            candidatePaths.push_back(dir / L"hero_banner.png");
+            candidatePaths.push_back(dir / L"hero_banner.jpg");
+        }
+        candidatePaths.push_back(L"LauncherData/assets/hero/hero.png");
+        candidatePaths.push_back(L"LauncherData/assets/hero/hero.jpg");
+        candidatePaths.push_back(L"LauncherData/assets/hero/hero.jpeg");
+        candidatePaths.push_back(L"LauncherData/assets/hero/hero_banner.png");
+        candidatePaths.push_back(L"LauncherData/assets/hero/hero_banner.jpg");
+        candidatePaths.push_back(L"hero.png");
+        candidatePaths.push_back(L"hero.jpg");
+        candidatePaths.push_back(L"hero.jpeg");
+        candidatePaths.push_back(L"hero_banner.png");
+        candidatePaths.push_back(L"hero_banner.jpg");
+
+        int width = 0, height = 0, channels = 0;
+        unsigned char* data = nullptr;
+        std::string loadedPath;
+
+        for (const auto& p : candidatePaths)
+        {
+            if (!std::filesystem::exists(p))
+                continue;
+
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, p.c_str(), L"rb") == 0 && f)
             {
-                loadedPath = p.string();
-                break;
+                data = stbi_load_from_file(f, &width, &height, &channels, 4);
+                fclose(f);
+                if (data)
+                {
+                    loadedPath = p.string();
+                    break;
+                }
             }
         }
-    }
 
-    if (!data)
-    {
-        const char* err = stbi_failure_reason();
-        Logger::LogError("Hero texture load failed: Could not load image from candidate paths. STB reason: " + std::string(err ? err : "none"));
-        return;
-    }
-
-    const UINT texW = GetNextPowerOfTwo(static_cast<UINT>(width));
-    const UINT texH = GetNextPowerOfTwo(static_cast<UINT>(height));
-
-    LPDIRECT3DTEXTURE9 texture = nullptr;
-
-    // Direct3D 9Ex requires D3DPOOL_DEFAULT with D3DUSAGE_DYNAMIC (D3DPOOL_MANAGED is invalid in D3D9Ex)
-    HRESULT hr = device->CreateTexture(
-        texW,
-        texH,
-        1,
-        D3DUSAGE_DYNAMIC,
-        D3DFMT_A8R8G8B8,
-        D3DPOOL_DEFAULT,
-        &texture,
-        nullptr);
-
-    if (FAILED(hr) || !texture)
-    {
-        // Fallback for classic Direct3D 9 (non-Ex)
-        hr = device->CreateTexture(
-            texW,
-            texH,
-            1,
-            0,
-            D3DFMT_A8R8G8B8,
-            D3DPOOL_MANAGED,
-            &texture,
-            nullptr);
-    }
-
-    if (FAILED(hr) || !texture)
-    {
-        Logger::LogError("Hero texture CreateTexture failed hr=" + std::to_string(hr) + " for padded dimensions " + std::to_string(texW) + "x" + std::to_string(texH));
-        stbi_image_free(data);
-        return;
-    }
-
-    D3DLOCKED_RECT rect;
-    // Try lock with D3DLOCK_DISCARD (for D3DUSAGE_DYNAMIC) or 0
-    HRESULT lockHr = texture->LockRect(0, &rect, nullptr, D3DLOCK_DISCARD);
-    if (FAILED(lockHr))
-        lockHr = texture->LockRect(0, &rect, nullptr, 0);
-
-    if (SUCCEEDED(lockHr))
-    {
-        unsigned char* dest = static_cast<unsigned char*>(rect.pBits);
-        std::memset(dest, 0, rect.Pitch * texH);
-
-        for (int y = 0; y < height; ++y)
+        if (data && width > 0 && height > 0)
         {
-            unsigned char* rowDest = dest + y * rect.Pitch;
-            const unsigned char* rowSrc = data + y * width * 4;
-            for (int x = 0; x < width; ++x)
+            auto decoded = std::make_unique<DecodedHeroData>();
+            decoded->width = width;
+            decoded->height = height;
+            decoded->loadedPath = loadedPath;
+            const size_t byteCount = static_cast<size_t>(width * height * 4);
+            decoded->pixels.assign(data, data + byteCount);
+            stbi_image_free(data);
+
             {
-                rowDest[x * 4 + 0] = rowSrc[x * 4 + 2]; // B
-                rowDest[x * 4 + 1] = rowSrc[x * 4 + 1]; // G
-                rowDest[x * 4 + 2] = rowSrc[x * 4 + 0]; // R
-                rowDest[x * 4 + 3] = rowSrc[x * 4 + 3]; // A
+                std::lock_guard<std::mutex> lock(heroMutex_);
+                pendingHero_ = std::move(decoded);
             }
         }
-        texture->UnlockRect(0);
-        heroTexture_ = texture;
-
-        // Container dimensions: (523 - 17) x (368 - 38) = 506 x 330
-        constexpr float targetW = 506.0f;
-        constexpr float targetH = 330.0f;
-        constexpr float targetAspect = targetW / targetH;
-
-        const float imgW = static_cast<float>(width);
-        const float imgH = static_cast<float>(height);
-        const float imgAspect = imgW / imgH;
-
-        float cropX0 = 0.0f;
-        float cropY0 = 0.0f;
-        float cropX1 = imgW;
-        float cropY1 = imgH;
-
-        if (imgAspect > targetAspect)
+        else if (data)
         {
-            // Wider than container: center crop left and right
-            const float visibleW = imgH * targetAspect;
-            const float offset = (imgW - visibleW) * 0.5f;
-            cropX0 = offset;
-            cropX1 = offset + visibleW;
-        }
-        else if (imgAspect < targetAspect)
-        {
-            // Taller than container: center crop top and bottom
-            const float visibleH = imgW / targetAspect;
-            const float offset = (imgH - visibleH) * 0.5f;
-            cropY0 = offset;
-            cropY1 = offset + visibleH;
+            stbi_image_free(data);
         }
 
-        heroTexUvMin_ = ImVec2(
-            cropX0 / static_cast<float>(texW),
-            cropY0 / static_cast<float>(texH));
-        heroTexUvMax_ = ImVec2(
-            cropX1 / static_cast<float>(texW),
-            cropY1 / static_cast<float>(texH));
-
-        Logger::LogError("Hero texture loaded successfully from '" + loadedPath + "' (" + std::to_string(width) + "x" + std::to_string(height) + " padded to " + std::to_string(texW) + "x" + std::to_string(texH) + ")");
-    }
-    else
-    {
-        Logger::LogError("Hero texture LockRect failed hr=" + std::to_string(lockHr));
-        texture->Release();
-    }
-
-    stbi_image_free(data);
+        heroLoading_.store(false, std::memory_order_release);
+    }).detach();
 }
 
 void LauncherView::UnloadHeroTexture() noexcept
 {
+    std::lock_guard<std::mutex> lock(heroMutex_);
+    pendingHero_.reset();
     if (heroTexture_)
     {
         heroTexture_->Release();
@@ -2070,143 +1817,95 @@ void LauncherView::UnloadHeroTexture() noexcept
 
 void LauncherView::LoadDrillTexture(IDirect3DDevice9* device, const std::wstring& exeDir) noexcept
 {
-    if (!device) return;
-    if (drillTexture_) return;
+    if (device)
+        d3dDevice_ = device;
 
-    // Find valid drill root directories
-    std::vector<std::filesystem::path> rootCandidates;
-    if (!exeDir.empty())
-    {
-        const std::filesystem::path dir(exeDir);
-        rootCandidates.push_back(dir / L"LauncherData" / L"assets" / L"drill");
-        rootCandidates.push_back(dir / L"assets" / L"drill");
-    }
-    rootCandidates.push_back(L"LauncherData/assets/drill");
-    rootCandidates.push_back(L"assets/drill");
-
-    std::filesystem::path drillRoot;
-    for (const auto& rc : rootCandidates)
-    {
-        std::error_code ec;
-        if (std::filesystem::exists(rc, ec) && std::filesystem::is_directory(rc, ec))
-        {
-            drillRoot = rc;
-            break;
-        }
-    }
-
-    if (drillRoot.empty())
+    if (drillTexture_ || drillLoading_.load(std::memory_order_relaxed))
         return;
 
-    // Determine which character folder to use
-    std::filesystem::path targetFolder;
-    if (!selectedDrillDir_.empty())
-    {
-        std::error_code ec;
-        if (std::filesystem::exists(selectedDrillDir_, ec) && std::filesystem::is_directory(selectedDrillDir_, ec))
-        {
-            targetFolder = selectedDrillDir_;
-        }
-    }
+    drillLoading_.store(true, std::memory_order_release);
 
-    if (targetFolder.empty())
+    std::wstring searchDir = exeDir;
+    std::wstring chosenDir = selectedDrillDir_;
+
+    std::thread([this, searchDir, chosenDir]()
     {
-        // Enumerate all subdirectories in drillRoot
-        std::vector<std::filesystem::path> subDirs;
-        std::error_code ec;
-        for (const auto& entry : std::filesystem::directory_iterator(drillRoot, ec))
+        std::vector<std::filesystem::path> rootCandidates;
+        if (!searchDir.empty())
         {
-            if (entry.is_directory(ec))
+            const std::filesystem::path dir(searchDir);
+            rootCandidates.push_back(dir / L"LauncherData" / L"assets" / L"drill");
+            rootCandidates.push_back(dir / L"assets" / L"drill");
+        }
+        rootCandidates.push_back(L"LauncherData/assets/drill");
+        rootCandidates.push_back(L"assets/drill");
+
+        std::filesystem::path drillRoot;
+        for (const auto& rc : rootCandidates)
+        {
+            std::error_code ec;
+            if (std::filesystem::exists(rc, ec) && std::filesystem::is_directory(rc, ec))
             {
-                subDirs.push_back(entry.path());
+                drillRoot = rc;
+                break;
             }
         }
 
-        if (!subDirs.empty())
+        if (drillRoot.empty())
         {
-            std::random_device rd;
-            std::mt19937 gen(rd());
-            std::uniform_int_distribution<size_t> dist(0, subDirs.size() - 1);
-            targetFolder = subDirs[dist(gen)];
-            selectedDrillDir_ = targetFolder.wstring();
-            Logger::Log("Random drill character chosen: " + targetFolder.filename().string());
+            drillLoading_.store(false, std::memory_order_release);
+            return;
         }
-        else
-        {
-            targetFolder = drillRoot;
-            selectedDrillDir_ = targetFolder.wstring();
-        }
-    }
 
-    // Now load animation frames from targetFolder
-    struct RawFrame
-    {
-        int w = 0;
-        int h = 0;
-        unsigned char* data = nullptr;
-    };
-    std::vector<RawFrame> loadedFrames;
-
-    // Check if targetFolder has a single spritesheet
-    const std::filesystem::path sheetPath = targetFolder / L"drill_sheet.png";
-    std::error_code ec;
-    if (std::filesystem::exists(sheetPath, ec) && !std::filesystem::is_directory(sheetPath, ec))
-    {
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, sheetPath.c_str(), L"rb") == 0 && f)
+        std::filesystem::path targetFolder;
+        if (!chosenDir.empty())
         {
-            int w = 0, h = 0, c = 0;
-            unsigned char* px = stbi_load_from_file(f, &w, &h, &c, 4);
-            fclose(f);
-            if (px)
+            std::error_code ec;
+            if (std::filesystem::exists(chosenDir, ec) && std::filesystem::is_directory(chosenDir, ec))
             {
-                loadedFrames.push_back({ w, h, px });
+                targetFolder = chosenDir;
             }
         }
-    }
 
-    // If no sheet, search for individual frame PNGs / BMPs
-    if (loadedFrames.empty())
-    {
-        std::vector<std::filesystem::path> frameFiles;
-        for (const auto& entry : std::filesystem::directory_iterator(targetFolder, ec))
+        if (targetFolder.empty())
         {
-            if (!entry.is_regular_file(ec))
-                continue;
-            const std::string ext = entry.path().extension().string();
-            if (_stricmp(ext.c_str(), ".png") == 0 || _stricmp(ext.c_str(), ".bmp") == 0)
+            std::vector<std::filesystem::path> subDirs;
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::directory_iterator(drillRoot, ec))
             {
-                if (entry.path().filename().string() != "drill_sheet.png")
+                if (entry.is_directory(ec))
                 {
-                    frameFiles.push_back(entry.path());
+                    subDirs.push_back(entry.path());
                 }
             }
+
+            if (!subDirs.empty())
+            {
+                std::random_device rd;
+                std::mt19937 gen(rd());
+                std::uniform_int_distribution<size_t> dist(0, subDirs.size() - 1);
+                targetFolder = subDirs[dist(gen)];
+            }
+            else
+            {
+                targetFolder = drillRoot;
+            }
         }
 
-        auto extractNumber = [](const std::filesystem::path& p) -> int
+        struct RawFrame
         {
-            const std::string stem = p.stem().string();
-            std::string num;
-            for (char ch : stem)
-            {
-                if (std::isdigit(static_cast<unsigned char>(ch)))
-                    num += ch;
-            }
-            return num.empty() ? 0 : std::atoi(num.c_str());
+            int w = 0;
+            int h = 0;
+            unsigned char* data = nullptr;
         };
+        std::vector<RawFrame> loadedFrames;
 
-        std::sort(frameFiles.begin(), frameFiles.end(), [&](const auto& a, const auto& b)
-        {
-            int numA = extractNumber(a);
-            int numB = extractNumber(b);
-            if (numA != numB) return numA < numB;
-            return a.filename().string() < b.filename().string();
-        });
-
-        for (const auto& fp : frameFiles)
+        const std::filesystem::path sheetPath = targetFolder / L"drill_sheet.png";
+        std::error_code ec;
+        if (std::filesystem::exists(sheetPath, ec) && !std::filesystem::is_directory(sheetPath, ec))
         {
             FILE* f = nullptr;
-            if (_wfopen_s(&f, fp.c_str(), L"rb") == 0 && f)
+            if (_wfopen_s(&f, sheetPath.c_str(), L"rb") == 0 && f)
             {
                 int w = 0, h = 0, c = 0;
                 unsigned char* px = stbi_load_from_file(f, &w, &h, &c, 4);
@@ -2217,115 +1916,122 @@ void LauncherView::LoadDrillTexture(IDirect3DDevice9* device, const std::wstring
                 }
             }
         }
-    }
 
-    if (loadedFrames.empty())
-        return;
-
-    // Calculate maximum frame bounds
-    int maxW = 0, maxH = 0;
-    for (const auto& fr : loadedFrames)
-    {
-        maxW = std::max(maxW, fr.w);
-        maxH = std::max(maxH, fr.h);
-    }
-
-    if (maxW <= 0 || maxH <= 0)
-    {
-        for (auto& fr : loadedFrames)
-            stbi_image_free(fr.data);
-        return;
-    }
-
-    const int frameCount = static_cast<int>(loadedFrames.size());
-    const int totalW = maxW * frameCount;
-    const int totalH = maxH;
-
-    // Stitch all frames side-by-side into a continuous buffer, bottom-centered
-    std::vector<unsigned char> stitched(static_cast<size_t>(totalW * totalH * 4), 0);
-    for (int i = 0; i < frameCount; ++i)
-    {
-        const auto& fr = loadedFrames[i];
-        const int offX = i * maxW + (maxW - fr.w) / 2;
-        const int offY = maxH - fr.h; // Bottom align so drilling tip and base stay ground-aligned
-
-        for (int y = 0; y < fr.h; ++y)
+        if (loadedFrames.empty())
         {
-            unsigned char* dst = stitched.data() + ((offY + y) * totalW + offX) * 4;
-            const unsigned char* src = fr.data + (y * fr.w) * 4;
-            std::memcpy(dst, src, static_cast<size_t>(fr.w * 4));
-        }
-        stbi_image_free(fr.data);
-    }
-
-    const UINT texW = GetNextPowerOfTwo(static_cast<UINT>(totalW));
-    const UINT texH = GetNextPowerOfTwo(static_cast<UINT>(totalH));
-
-    LPDIRECT3DTEXTURE9 texture = nullptr;
-    HRESULT hr = device->CreateTexture(
-        texW,
-        texH,
-        1,
-        D3DUSAGE_DYNAMIC,
-        D3DFMT_A8R8G8B8,
-        D3DPOOL_DEFAULT,
-        &texture,
-        nullptr);
-
-    if (FAILED(hr) || !texture)
-    {
-        hr = device->CreateTexture(
-            texW,
-            texH,
-            1,
-            0,
-            D3DFMT_A8R8G8B8,
-            D3DPOOL_MANAGED,
-            &texture,
-            nullptr);
-    }
-
-    if (FAILED(hr) || !texture)
-        return;
-
-    D3DLOCKED_RECT rect;
-    HRESULT lockHr = texture->LockRect(0, &rect, nullptr, D3DLOCK_DISCARD);
-    if (FAILED(lockHr))
-        lockHr = texture->LockRect(0, &rect, nullptr, 0);
-
-    if (SUCCEEDED(lockHr))
-    {
-        unsigned char* dest = static_cast<unsigned char*>(rect.pBits);
-        std::memset(dest, 0, rect.Pitch * texH);
-
-        for (int y = 0; y < totalH; ++y)
-        {
-            unsigned char* rowDest = dest + y * rect.Pitch;
-            const unsigned char* rowSrc = stitched.data() + y * totalW * 4;
-            for (int x = 0; x < totalW; ++x)
+            std::vector<std::filesystem::path> frameFiles;
+            for (const auto& entry : std::filesystem::directory_iterator(targetFolder, ec))
             {
-                rowDest[x * 4 + 0] = rowSrc[x * 4 + 2]; // B
-                rowDest[x * 4 + 1] = rowSrc[x * 4 + 1]; // G
-                rowDest[x * 4 + 2] = rowSrc[x * 4 + 0]; // R
-                rowDest[x * 4 + 3] = rowSrc[x * 4 + 3]; // A
+                if (!entry.is_regular_file(ec))
+                    continue;
+                const std::string ext = entry.path().extension().string();
+                if (_stricmp(ext.c_str(), ".png") == 0 || _stricmp(ext.c_str(), ".bmp") == 0)
+                {
+                    if (entry.path().filename().string() != "drill_sheet.png")
+                    {
+                        frameFiles.push_back(entry.path());
+                    }
+                }
+            }
+
+            auto extractNumber = [](const std::filesystem::path& p) -> int
+            {
+                const std::string stem = p.stem().string();
+                std::string num;
+                for (char ch : stem)
+                {
+                    if (std::isdigit(static_cast<unsigned char>(ch)))
+                        num += ch;
+                }
+                return num.empty() ? 0 : std::atoi(num.c_str());
+            };
+
+            std::sort(frameFiles.begin(), frameFiles.end(), [&](const auto& a, const auto& b)
+            {
+                int numA = extractNumber(a);
+                int numB = extractNumber(b);
+                if (numA != numB) return numA < numB;
+                return a.filename().string() < b.filename().string();
+            });
+
+            for (const auto& fp : frameFiles)
+            {
+                FILE* f = nullptr;
+                if (_wfopen_s(&f, fp.c_str(), L"rb") == 0 && f)
+                {
+                    int w = 0, h = 0, c = 0;
+                    unsigned char* px = stbi_load_from_file(f, &w, &h, &c, 4);
+                    fclose(f);
+                    if (px)
+                    {
+                        loadedFrames.push_back({ w, h, px });
+                    }
+                }
             }
         }
-        texture->UnlockRect(0);
-        drillTexture_ = texture;
-        drillTexW_ = texW;
-        drillTexH_ = texH;
-        drillCellW_ = static_cast<float>(maxW);
-        drillCellH_ = static_cast<float>(maxH);
-        drillFrameCount_ = frameCount;
-    }
-    else
-    {
-        texture->Release();
-    }
+
+        if (loadedFrames.empty())
+        {
+            drillLoading_.store(false, std::memory_order_release);
+            return;
+        }
+
+        int maxW = 0, maxH = 0;
+        for (const auto& fr : loadedFrames)
+        {
+            maxW = std::max(maxW, fr.w);
+            maxH = std::max(maxH, fr.h);
+        }
+
+        if (maxW <= 0 || maxH <= 0)
+        {
+            for (auto& fr : loadedFrames)
+                stbi_image_free(fr.data);
+            drillLoading_.store(false, std::memory_order_release);
+            return;
+        }
+
+        const int frameCount = static_cast<int>(loadedFrames.size());
+        const int totalW = maxW * frameCount;
+        const int totalH = maxH;
+
+        auto decoded = std::make_unique<DecodedDrillData>();
+        decoded->totalW = totalW;
+        decoded->totalH = totalH;
+        decoded->maxW = maxW;
+        decoded->maxH = maxH;
+        decoded->frameCount = frameCount;
+        decoded->selectedDir = targetFolder.wstring();
+        decoded->stitched.resize(static_cast<size_t>(totalW * totalH * 4), 0);
+
+        for (int i = 0; i < frameCount; ++i)
+        {
+            const auto& fr = loadedFrames[i];
+            const int offX = i * maxW + (maxW - fr.w) / 2;
+            const int offY = maxH - fr.h;
+
+            for (int y = 0; y < fr.h; ++y)
+            {
+                unsigned char* dst = decoded->stitched.data() + ((offY + y) * totalW + offX) * 4;
+                const unsigned char* src = fr.data + (y * fr.w) * 4;
+                std::memcpy(dst, src, static_cast<size_t>(fr.w * 4));
+            }
+            stbi_image_free(fr.data);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(drillMutex_);
+            pendingDrill_ = std::move(decoded);
+        }
+
+        drillLoading_.store(false, std::memory_order_release);
+    }).detach();
 }
 
 void LauncherView::UnloadDrillTexture() noexcept
 {
+    std::lock_guard<std::mutex> lock(drillMutex_);
+    pendingDrill_.reset();
     if (drillTexture_)
     {
         drillTexture_->Release();

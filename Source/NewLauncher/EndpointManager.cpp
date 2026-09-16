@@ -7,21 +7,6 @@
 #include "DownloadTelemetry.h"
 #include "Logger.h"
 
-namespace
-{
-void RemovePartialDownloadState(const std::string& localPath)
-{
-    std::error_code error;
-    auto partPath = std::filesystem::path(localPath);
-    partPath += ".part";
-    std::filesystem::remove(partPath, error);
-    error.clear();
-
-    auto metadataPath = std::filesystem::path(localPath);
-    metadataPath += ".part.meta";
-    std::filesystem::remove(metadataPath, error);
-}
-}
 
 EndpointManager::EndpointManager(std::vector<std::string> hosts,
                                  bool useSsl,
@@ -58,7 +43,8 @@ bool EndpointManager::Download(const std::string& remotePath,
                                const std::string& localPath,
                                DownloadManager::ProgressCallback progress,
                                DownloadManager::SpeedCallback speed,
-                               const std::string& expectedHash) const
+                               const std::string& expectedHash,
+                               long long knownSize) const
 {
     const auto rankedHosts = download_telemetry::GetRankedHosts(hosts_);
     for (const auto& host : rankedHosts)
@@ -76,12 +62,14 @@ bool EndpointManager::Download(const std::string& remotePath,
             {
                 Logger::LogError("[" + host + "] " + err);
             },
-            expectedHash);
+            expectedHash,
+            knownSize);
 
         if (success)
             return true;
     }
 
+    DownloadManager::CleanTemporaryFiles(localPath);
     return false;
 }
 

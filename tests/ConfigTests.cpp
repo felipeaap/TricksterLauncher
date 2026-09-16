@@ -147,7 +147,7 @@ void RunConfigTests()
         std::filesystem::remove_all(tmpDir);
     }
 
-    // ── Test 8: GameSettings Registry Read/Write (HKCU\Software\Trickster_NT) ─
+    // ── Test 8: GameSettings Registry Read/Write (HKCU\SOFTWARE\Ntreev\Trickster_NT\Setup) ─
     {
         GameConfig customCfg;
         customCfg.widthPixel = 1280;
@@ -157,9 +157,9 @@ void RunConfigTests()
         customCfg.soundFrequency = 44100;
         customCfg.soundBit = 16;
         customCfg.soundStereo = true;
-        customCfg.sample2D = 48;
-        customCfg.sample3D = 48;
-        customCfg.streamSample = 48;
+        customCfg.sample2D = 8;
+        customCfg.sample3D = 8;
+        customCfg.streamSample = 2;
         customCfg.use3dEffect = false;
         customCfg.useMapEffect = true;
         customCfg.captureFormat = "JPG";
@@ -176,9 +176,9 @@ void RunConfigTests()
         assert(loadedCfg.soundFrequency == 44100);
         assert(loadedCfg.soundBit == 16);
         assert(loadedCfg.soundStereo == true);
-        assert(loadedCfg.sample2D == 48);
-        assert(loadedCfg.sample3D == 48);
-        assert(loadedCfg.streamSample == 48);
+        assert(loadedCfg.sample2D == 8);
+        assert(loadedCfg.sample3D == 8);
+        assert(loadedCfg.streamSample == 2);
         assert(loadedCfg.use3dEffect == false);
         assert(loadedCfg.useMapEffect == true);
         assert(loadedCfg.captureFormat == "JPG");
@@ -189,6 +189,9 @@ void RunConfigTests()
         assert(defaults.widthPixel == 1024);
         assert(defaults.heightPixel == 768);
         assert(defaults.fullScreen == false);
+        assert(defaults.sample2D == 8);
+        assert(defaults.sample3D == 8);
+        assert(defaults.streamSample == 2);
     }
 
     std::cout << "[PASS] Config, Language (i18n), and GameSettings registry tests passed!" << std::endl;

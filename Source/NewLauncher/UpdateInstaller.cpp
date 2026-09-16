@@ -1,11 +1,15 @@
 #include "UpdateInstaller.h"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #include "DownloadPolicy.h"
 #include "EndpointManager.h"
+#include "FileVerifier.h"
 
 UpdateInstaller::UpdateInstaller(std::vector<std::string> hosts,
                                  bool useSsl,
@@ -29,32 +33,152 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
         return true;
     }
 
-    int index = 1;
+    std::vector<const Arquivo*> filesToUpdate;
+    filesToUpdate.reserve(updateCount);
     for (const auto& file : files)
     {
-        if (!file.ToUpdate)
-            continue;
+        if (file.ToUpdate)
+            filesToUpdate.push_back(&file);
+    }
 
-        std::string remotePath = file.FilePath;
-        std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
+    if (filesToUpdate.empty())
+    {
+        if (progress)
+            progress(1.0f, 1.0f);
+        return true;
+    }
 
-        if (!EnsureDirectory(DirectoryFromPath(file.FilePath)))
+    // Pre-create all required destination directories safely before parallel downloads
+    for (const auto* file : filesToUpdate)
+    {
+        if (!EnsureDirectory(DirectoryFromPath(file->FilePath)))
             return false;
+    }
 
-        if (message)
+    const int totalFiles = static_cast<int>(filesToUpdate.size());
+    const int numWorkers = std::max(1, std::min({ totalFiles, options_.maxConnections, 4 }));
+
+    if (numWorkers <= 1 || totalFiles <= 1)
+    {
+        for (int i = 0; i < totalFiles; ++i)
         {
-            const std::string::size_type separator = file.FilePath.find_last_of("/\\");
-            message(separator == std::string::npos
-                ? file.FilePath
-                : file.FilePath.substr(separator + 1));
+            const auto* file = filesToUpdate[i];
+            std::string remotePath = file->FilePath;
+            std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
+
+            if (message)
+            {
+                const std::string::size_type separator = file->FilePath.find_last_of("/\\");
+                message(separator == std::string::npos
+                    ? file->FilePath
+                    : file->FilePath.substr(separator + 1));
+            }
+
+            if (!DownloadOne(remotePath, file->FilePath, file->FileSize, file->FileHash,
+                             i + 1, totalFiles, progress, speed))
+                return false;
+
+            FileVerifier::RecordInCache(file->FilePath, file->FileHash);
         }
 
-        if (!DownloadOne(remotePath, file.FilePath, file.FileSize, file.FileHash,
-                         index, updateCount, progress, speed))
-            return false;
-
-        ++index;
+        if (progress)
+            progress(1.0f, 1.0f);
+        return true;
     }
+
+    // Concurrent multi-file download pool
+    std::atomic<size_t> nextFileIndex{ 0 };
+    std::atomic<size_t> completedFiles{ 0 };
+    std::atomic<bool> failed{ false };
+    std::mutex callbackMutex;
+
+    std::vector<std::thread> workers;
+    workers.reserve(numWorkers);
+
+    for (int w = 0; w < numWorkers; ++w)
+    {
+        workers.emplace_back([&]()
+        {
+            while (!failed.load(std::memory_order_relaxed))
+            {
+                const size_t index = nextFileIndex.fetch_add(1, std::memory_order_relaxed);
+                if (index >= filesToUpdate.size())
+                    break;
+
+                const auto* file = filesToUpdate[index];
+                std::string remotePath = file->FilePath;
+                std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
+
+                if (message)
+                {
+                    const std::string::size_type separator = file->FilePath.find_last_of("/\\");
+                    const std::string fileName = (separator == std::string::npos)
+                        ? file->FilePath
+                        : file->FilePath.substr(separator + 1);
+                    std::lock_guard<std::mutex> lock(callbackMutex);
+                    message(fileName);
+                }
+
+                auto fileProgressCallback = [&](float fileProgress, float)
+                {
+                    std::lock_guard<std::mutex> lock(callbackMutex);
+                    if (progress)
+                    {
+                        const float overall = std::min(
+                            (static_cast<float>(completedFiles.load(std::memory_order_relaxed)) + fileProgress) /
+                            static_cast<float>(totalFiles), 1.0f);
+                        progress(fileProgress, overall);
+                    }
+                };
+
+                auto fileSpeedCallback = [&](double bytesPerSecond)
+                {
+                    std::lock_guard<std::mutex> lock(callbackMutex);
+                    if (speed)
+                        speed(bytesPerSecond);
+                };
+
+                const bool ok = DownloadOne(
+                    remotePath,
+                    file->FilePath,
+                    file->FileSize,
+                    file->FileHash,
+                    static_cast<int>(index + 1),
+                    totalFiles,
+                    fileProgressCallback,
+                    fileSpeedCallback);
+
+                if (!ok)
+                {
+                    failed.store(true, std::memory_order_relaxed);
+                    break;
+                }
+
+                FileVerifier::RecordInCache(file->FilePath, file->FileHash);
+                completedFiles.fetch_add(1, std::memory_order_relaxed);
+
+                {
+                    std::lock_guard<std::mutex> lock(callbackMutex);
+                    if (progress)
+                    {
+                        const float overall = std::min(
+                            static_cast<float>(completedFiles.load(std::memory_order_relaxed)) /
+                            static_cast<float>(totalFiles), 1.0f);
+                        progress(1.0f, overall);
+                    }
+                }
+            }
+        });
+    }
+
+    for (auto& worker : workers)
+    {
+        if (worker.joinable())
+            worker.join();
+    }
+
+    if (failed.load(std::memory_order_relaxed))
+        return false;
 
     if (progress)
         progress(1.0f, 1.0f);
@@ -103,7 +227,8 @@ bool UpdateInstaller::DownloadOne(const std::string& remotePath,
                 progress(fileProgress, totalProgress);
         },
         speed,
-        expectedHash);
+        expectedHash,
+        fileSize);
 }
 
 bool UpdateInstaller::EnsureDirectory(const std::string& directory)
