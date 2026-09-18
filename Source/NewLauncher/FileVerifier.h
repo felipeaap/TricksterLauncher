@@ -15,6 +15,7 @@ public:
 
     int CountUpdates(std::vector<Arquivo>& files) const;
     static void RecordInCache(const std::string& filePath, const std::string& fileHash);
+    static void RecordInCacheBatch(const std::vector<std::pair<std::string, std::string>>& items);
 
 private:
     ProgressCallback progress_;

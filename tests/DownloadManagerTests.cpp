@@ -63,6 +63,13 @@ void RunDownloadManagerTests()
         res.set_content("Hello from mock server!", "text/plain");
     });
 
+    svr.Get("/no_range.bin", [&](const httplib::Request&, httplib::Response& res)
+    {
+        // Explicitly ignores Range requests and always returns HTTP 200
+        res.status = 200;
+        res.set_content(testData, "application/octet-stream");
+    });
+
     const int port = 18088;
     std::thread serverThread([&]()
     {
@@ -176,6 +183,21 @@ void RunDownloadManagerTests()
         );
         assert(!failBadHash);
         assert(!std::filesystem::exists(localOut));
+
+        // 6. Test Download() fallback when server ignores Range and returns HTTP 200
+        std::filesystem::remove(localOut, ec);
+        bool okFallback = dm.Download(
+            "no_range.bin",
+            localOut.string(),
+            [](long long, long long) {},
+            [](double) {},
+            [](const std::string&) {},
+            {},
+            static_cast<long long>(testData.size()) // knownSize triggers multi-download attempt
+        );
+        assert(okFallback);
+        assert(std::filesystem::exists(localOut));
+        assert(std::filesystem::file_size(localOut) == testData.size());
 
         // Cleanup
         inFile.close();

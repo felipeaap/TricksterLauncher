@@ -218,12 +218,13 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
         launcherView.Render(state, viewEvents);
 
         ImGui::EndFrame();
+        ImGui::Render();
+
         if (renderer.BeginFrame())
         {
-            ImGui::Render();
             ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+            renderer.EndFrame();
         }
-        renderer.EndFrame();
 
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }

@@ -139,7 +139,7 @@ void LauncherPresenter::OnConnect(
 
     if (account.empty() || password.empty())
     {
-        LauncherState::SetAuthError(lang::GetString("launcher_login_account"));
+        LauncherState::SetAuthError("Please enter your account ID and password.");
         return;
     }
 

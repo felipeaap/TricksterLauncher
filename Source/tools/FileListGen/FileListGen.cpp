@@ -29,6 +29,7 @@ struct Arquivo
     std::string FilePath;
     bool ToUpdate = false;
     long long FileSize = 0;
+    unsigned long long LastWriteTime = 0;
 };
 
 std::wstring utf8ToUtf16(const std::string& str)
@@ -62,16 +63,26 @@ std::string NormalizePath(const std::string& value)
     return normalized;
 }
 
-long long GetFileSizeW(const std::wstring& filePath) noexcept
+bool GetFileInfoW(const std::wstring& filePath, long long& fileSize, unsigned long long& lastWriteTime) noexcept
 {
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (!GetFileAttributesExW(filePath.c_str(), GetFileExInfoStandard, &data))
-        return 0;
+    {
+        fileSize = 0;
+        lastWriteTime = 0;
+        return false;
+    }
 
     ULARGE_INTEGER size{};
     size.HighPart = data.nFileSizeHigh;
     size.LowPart = data.nFileSizeLow;
-    return static_cast<long long>(size.QuadPart);
+    fileSize = static_cast<long long>(size.QuadPart);
+
+    ULARGE_INTEGER ft{};
+    ft.HighPart = data.ftLastWriteTime.dwHighDateTime;
+    ft.LowPart = data.ftLastWriteTime.dwLowDateTime;
+    lastWriteTime = ft.QuadPart;
+    return true;
 }
 
 std::string CreateSHA256FromFileW(const std::wstring& filePath) noexcept
@@ -236,14 +247,20 @@ std::vector<Arquivo> gerarListaArquivos(
 
             const std::string& relPath = caminhosRelativos[i];
             const fs::path fullPath = relBasePath / utf8ToUtf16(relPath);
-            const long long fileSize = GetFileSizeW(fullPath.wstring());
+            long long fileSize = 0;
+            unsigned long long lastWriteTime = 0;
+            GetFileInfoW(fullPath.wstring(), fileSize, lastWriteTime);
             const std::string normalized = NormalizePath(relPath);
 
             std::string hash;
             const auto it = cacheAntigo.find(normalized);
-            if (it != cacheAntigo.end() && it->second.FileSize == fileSize && !it->second.FileHash.empty())
+            if (it != cacheAntigo.end() &&
+                it->second.FileSize == fileSize &&
+                it->second.LastWriteTime != 0 &&
+                it->second.LastWriteTime == lastWriteTime &&
+                !it->second.FileHash.empty())
             {
-                // Quick cache verification: if size matches, reuse known hash
+                // Cache hit: size and last modified timestamp match exactly
                 hash = it->second.FileHash;
                 cachedCount.fetch_add(1, std::memory_order_relaxed);
             }
@@ -253,7 +270,7 @@ std::vector<Arquivo> gerarListaArquivos(
                 hashedCount.fetch_add(1, std::memory_order_relaxed);
             }
 
-            arquivos[i] = { static_cast<int>(i + 1), hash, relPath, false, fileSize };
+            arquivos[i] = { static_cast<int>(i + 1), hash, relPath, false, fileSize, lastWriteTime };
         }
     };
 
@@ -323,6 +340,7 @@ std::map<std::string, Arquivo> carregarArquivosAntigos(const std::string& pastaV
                     arq.FilePath = item.value("FilePath", "");
                     arq.ToUpdate = item.value("ToUpdate", false);
                     arq.FileSize = item.value("FileSize", 0LL);
+                    arq.LastWriteTime = item.value("LastWriteTime", 0ULL);
                     if (!arq.FilePath.empty())
                         arquivos[NormalizePath(arq.FilePath)] = arq;
                 }
@@ -375,7 +393,8 @@ void salvarVersaoLegada(const std::string& pastaVersion,
             {"FileHash", arq.FileHash},
             {"FilePath", arq.FilePath},
             {"ToUpdate", arq.ToUpdate},
-            {"FileSize", arq.FileSize}
+            {"FileSize", arq.FileSize},
+            {"LastWriteTime", arq.LastWriteTime}
         });
     }
 

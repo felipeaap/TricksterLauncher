@@ -48,6 +48,23 @@ bool LaunchAndVerify(const std::filesystem::path& path)
     CloseHandle(pi.hProcess);
     return healthy;
 }
+bool MoveFileWithRetry(const std::string& from, const std::string& to, DWORD flags, int retries = 10, int delayMs = 50)
+{
+    for (int i = 0; i < retries; ++i)
+    {
+        if (MoveFileExA(from.c_str(), to.c_str(), flags))
+            return true;
+
+        const DWORD err = GetLastError();
+        if (err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED)
+        {
+            Sleep(delayMs);
+            continue;
+        }
+        break;
+    }
+    return false;
+}
 }
 
 int main(int argc, char** argv)
@@ -65,7 +82,8 @@ int main(int argc, char** argv)
     const std::filesystem::path target(targetArg);
     const std::filesystem::path replacement(newArg);
     const std::filesystem::path backup(backupArg);
-    if (integrity::createHashFromFile(replacement.string(), hashArg) != hashArg)
+    const std::string calculatedHash = integrity::createHashFromFile(replacement.string(), hashArg);
+    if (_stricmp(calculatedHash.c_str(), hashArg.c_str()) != 0)
         return 3;
 
     std::error_code error;
@@ -73,19 +91,19 @@ int main(int argc, char** argv)
         std::filesystem::remove(backup, error);
     error.clear();
     if (std::filesystem::exists(target, error) &&
-        !MoveFileExA(target.string().c_str(), backup.string().c_str(), MOVEFILE_WRITE_THROUGH))
+        !MoveFileWithRetry(target.string(), backup.string(), MOVEFILE_WRITE_THROUGH))
         return 4;
     error.clear();
-    if (!MoveFileExA(replacement.string().c_str(), target.string().c_str(), MOVEFILE_WRITE_THROUGH))
+    if (!MoveFileWithRetry(replacement.string(), target.string(), MOVEFILE_WRITE_THROUGH))
     {
-        MoveFileExA(backup.string().c_str(), target.string().c_str(), MOVEFILE_WRITE_THROUGH);
+        MoveFileWithRetry(backup.string(), target.string(), MOVEFILE_WRITE_THROUGH);
         return 5;
     }
 
     if (!LaunchAndVerify(target))
     {
-        MoveFileExA(target.string().c_str(), replacement.string().c_str(), MOVEFILE_WRITE_THROUGH);
-        MoveFileExA(backup.string().c_str(), target.string().c_str(), MOVEFILE_WRITE_THROUGH);
+        MoveFileWithRetry(target.string(), replacement.string(), MOVEFILE_WRITE_THROUGH);
+        MoveFileWithRetry(backup.string(), target.string(), MOVEFILE_WRITE_THROUGH);
         return 6;
     }
 

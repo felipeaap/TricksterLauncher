@@ -9,6 +9,8 @@
 #include "ManifestSecurity.h"
 #include "json.hpp"
 
+#include <filesystem>
+
 namespace
 {
 std::string CanonicalManifestPayload(const nlohmann::json& document)
@@ -74,7 +76,13 @@ void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& 
         Arquivo file;
         file.FileID = item.value("FileID", 0);
         file.FileHash = item.value("FileHash", "");
-        file.FilePath = item.value("FilePath", "");
+        const std::string rawPath = item.value("FilePath", "");
+        std::string safePath;
+        if (!ManifestManager::IsSafeRelativePath(rawPath, &safePath))
+        {
+            continue;
+        }
+        file.FilePath = std::move(safePath);
         file.ToUpdate = item.value("ToUpdate", false);
         file.FileSize = item.value("FileSize", 0LL);
 
@@ -91,6 +99,48 @@ void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& 
         }
     }
 }
+}
+
+bool ManifestManager::IsSafeRelativePath(const std::string& path, std::string* outClean) noexcept
+{
+    if (path.empty())
+        return false;
+
+    // Check for drive letters (e.g. C:) or UNC network paths (\\ or //)
+    if (path.size() >= 2 && path[1] == ':')
+        return false;
+    if (path.rfind("\\\\", 0) == 0 || path.rfind("//", 0) == 0)
+        return false;
+
+    try
+    {
+        std::filesystem::path p(path);
+        if (p.is_absolute())
+            return false;
+
+        std::filesystem::path clean;
+        for (const auto& part : p)
+        {
+            const auto s = part.string();
+            if (s == "." || s.empty())
+                continue;
+            if (s == "..")
+                return false;
+            clean /= part;
+        }
+
+        if (clean.empty())
+            return false;
+
+        if (outClean)
+            *outClean = clean.generic_string();
+
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
 }
 
 ManifestManager::ManifestManager(FetchFunction fetch)

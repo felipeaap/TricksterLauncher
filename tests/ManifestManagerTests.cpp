@@ -131,6 +131,41 @@ void RunManifestManagerTests()
             assert(files.size() == 1);
             assert(files[0].FilePath == "a.txt");
         }
+
+        // ── Test 7: Path Traversal security filtering ──
+        {
+            std::string clean;
+            assert(!ManifestManager::IsSafeRelativePath("../../Windows/System32/evil.dll", &clean));
+            assert(!ManifestManager::IsSafeRelativePath("../evil.exe", &clean));
+            assert(!ManifestManager::IsSafeRelativePath("data/../../evil.exe", &clean));
+            assert(!ManifestManager::IsSafeRelativePath("C:\\Windows\\System32\\cmd.exe", &clean));
+            assert(!ManifestManager::IsSafeRelativePath("/etc/passwd", &clean));
+            assert(!ManifestManager::IsSafeRelativePath("\\\\network_share\\evil.exe", &clean));
+            assert(!ManifestManager::IsSafeRelativePath("", &clean));
+
+            assert(ManifestManager::IsSafeRelativePath("data/item.dat", &clean));
+            assert(clean == "data/item.dat");
+            assert(ManifestManager::IsSafeRelativePath("data\\sub\\file.bin", &clean));
+            assert(clean == "data/sub/file.bin");
+
+            // Verify that Parse discards malicious path traversal entries from manifest
+            const char* maliciousJson = R"({
+                "version": 100,
+                "files": [
+                    { "FileID": 1, "FilePath": "../../System32/evil.dll", "FileHash": "h1", "FileSize": 50 },
+                    { "FileID": 2, "FilePath": "C:\\Windows\\cmd.exe", "FileHash": "h2", "FileSize": 50 },
+                    { "FileID": 3, "FilePath": "safe_folder/game.dat", "FileHash": "h3", "FileSize": 100 }
+                ]
+            })";
+
+            std::vector<Arquivo> files;
+            int localVer = 0;
+            ManifestManager::Parse(maliciousJson, files, true, localVer);
+
+            assert(files.size() == 1);
+            assert(files[0].FileID == 3);
+            assert(files[0].FilePath == "safe_folder/game.dat");
+        }
     }
     catch (...)
     {

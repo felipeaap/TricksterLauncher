@@ -20,6 +20,8 @@ UpdateInstaller::UpdateInstaller(std::vector<std::string> hosts,
 {
 }
 
+#include "ManifestManager.h"
+
 bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                               int updateCount,
                               ProgressCallback progress,
@@ -48,15 +50,21 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
         return true;
     }
 
-    // Pre-create all required destination directories safely before parallel downloads
+    // Strict path validation & pre-create all required destination directories safely
     for (const auto* file : filesToUpdate)
     {
+        if (!ManifestManager::IsSafeRelativePath(file->FilePath))
+            return false;
+
         if (!EnsureDirectory(DirectoryFromPath(file->FilePath)))
             return false;
     }
 
     const int totalFiles = static_cast<int>(filesToUpdate.size());
     const int numWorkers = std::max(1, std::min({ totalFiles, options_.maxConnections, 4 }));
+
+    std::vector<std::pair<std::string, std::string>> successfulDownloads;
+    successfulDownloads.reserve(filesToUpdate.size());
 
     if (numWorkers <= 1 || totalFiles <= 1)
     {
@@ -78,8 +86,10 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                              i + 1, totalFiles, progress, speed))
                 return false;
 
-            FileVerifier::RecordInCache(file->FilePath, file->FileHash);
+            successfulDownloads.emplace_back(file->FilePath, file->FileHash);
         }
+
+        FileVerifier::RecordInCacheBatch(successfulDownloads);
 
         if (progress)
             progress(1.0f, 1.0f);
@@ -91,13 +101,15 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
     std::atomic<size_t> completedFiles{ 0 };
     std::atomic<bool> failed{ false };
     std::mutex callbackMutex;
+    std::mutex cacheMutex;
+    std::vector<float> workerProgress(numWorkers, 0.0f);
 
     std::vector<std::thread> workers;
     workers.reserve(numWorkers);
 
     for (int w = 0; w < numWorkers; ++w)
     {
-        workers.emplace_back([&]()
+        workers.emplace_back([&, workerId = w]()
         {
             while (!failed.load(std::memory_order_relaxed))
             {
@@ -122,12 +134,14 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                 auto fileProgressCallback = [&](float fileProgress, float)
                 {
                     std::lock_guard<std::mutex> lock(callbackMutex);
+                    workerProgress[workerId] = fileProgress;
                     if (progress)
                     {
+                        const float maxWorkerProg = *std::max_element(workerProgress.begin(), workerProgress.end());
                         const float overall = std::min(
                             (static_cast<float>(completedFiles.load(std::memory_order_relaxed)) + fileProgress) /
                             static_cast<float>(totalFiles), 1.0f);
-                        progress(fileProgress, overall);
+                        progress(maxWorkerProg, overall);
                     }
                 };
 
@@ -154,11 +168,16 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                     break;
                 }
 
-                FileVerifier::RecordInCache(file->FilePath, file->FileHash);
+                {
+                    std::lock_guard<std::mutex> lock(cacheMutex);
+                    successfulDownloads.emplace_back(file->FilePath, file->FileHash);
+                }
+
                 completedFiles.fetch_add(1, std::memory_order_relaxed);
 
                 {
                     std::lock_guard<std::mutex> lock(callbackMutex);
+                    workerProgress[workerId] = 0.0f;
                     if (progress)
                     {
                         const float overall = std::min(
@@ -175,6 +194,11 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
     {
         if (worker.joinable())
             worker.join();
+    }
+
+    if (!successfulDownloads.empty())
+    {
+        FileVerifier::RecordInCacheBatch(successfulDownloads);
     }
 
     if (failed.load(std::memory_order_relaxed))

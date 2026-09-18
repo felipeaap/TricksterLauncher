@@ -999,14 +999,17 @@ bool DownloadManager::Download(const std::string& remotePath,
         success = DownloadMulti(cleanHost_, port_, useSsl_, fullRemotePath, partPath, metadataPath,
                                 info.size, progress, speed, errorCallback, expectedHash, options_);
     }
-    else
+
+    if (!success)
     {
         // Standard single download with resume / fallback
         std::error_code error;
-        if (!info.rangeSupported)
+        if (!info.rangeSupported || isMulti)
         {
-            std::filesystem::remove(partPath, error);
+            // If multi failed (e.g. server rejects Range requests or returns 200),
+            // clear the metadata and ensure clean fallback
             std::filesystem::remove(metadataPath, error);
+            error.clear();
         }
 
         const long long targetSize = (info.size > 0) ? info.size : 0;

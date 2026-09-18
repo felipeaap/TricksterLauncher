@@ -59,8 +59,12 @@ std::string GameLauncher::BuildCommandLine(const std::filesystem::path& launcher
     }
     else if (!options_.account.empty())
     {
+        std::string safeAccount = options_.account;
+        std::string safePassword = options_.password;
+        safeAccount.erase(std::remove(safeAccount.begin(), safeAccount.end(), '"'), safeAccount.end());
+        safePassword.erase(std::remove(safePassword.begin(), safePassword.end(), '"'), safePassword.end());
         const std::string region = options_.region.empty() ? "thailand" : options_.region;
-        cmdLine += " " + options_.account + "," + options_.account + "," + options_.password + ",Trickster,0," + region + ",|";
+        cmdLine += " " + safeAccount + "," + safeAccount + "," + safePassword + ",Trickster,0," + region + ",|";
     }
     return cmdLine;
 }
@@ -68,17 +72,21 @@ std::string GameLauncher::BuildCommandLine(const std::filesystem::path& launcher
 bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
 {
     const std::filesystem::path gamePath = ResolveGamePath(launcherDirectory, options_.gameExecPath);
-    const std::string workingDirectory = gamePath.has_parent_path() ? gamePath.parent_path().string() : launcherDirectory.string();
+    const std::filesystem::path workingDirectory = gamePath.has_parent_path() ? gamePath.parent_path() : launcherDirectory;
 
     std::string cmdLine = BuildCommandLine(launcherDirectory);
-    std::vector<char> cmdBuffer(cmdLine.begin(), cmdLine.end());
-    cmdBuffer.push_back('\0');
+    const int sizeNeeded = MultiByteToWideChar(CP_UTF8, 0, cmdLine.c_str(), -1, nullptr, 0);
+    if (sizeNeeded <= 0)
+        return false;
 
-    STARTUPINFOA startupInfo{};
+    std::vector<wchar_t> cmdBuffer(sizeNeeded);
+    MultiByteToWideChar(CP_UTF8, 0, cmdLine.c_str(), -1, cmdBuffer.data(), sizeNeeded);
+
+    STARTUPINFOW startupInfo{};
     startupInfo.cb = sizeof(startupInfo);
     PROCESS_INFORMATION processInfo{};
 
-    if (!CreateProcessA(
+    if (!CreateProcessW(
             nullptr,
             cmdBuffer.data(),
             nullptr,
@@ -86,7 +94,7 @@ bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
             FALSE,
             0,
             nullptr,
-            workingDirectory.c_str(),
+            workingDirectory.wstring().c_str(),
             &startupInfo,
             &processInfo))
     {

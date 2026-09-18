@@ -112,6 +112,20 @@ void RunFileVerifierTests()
         }
         updates = verifier.CountUpdates(files);
         assert(updates >= 0);
+
+        // ── Test 7: RecordInCacheBatch functionality ──
+        std::vector<std::pair<std::string, std::string>> batch = {
+            { file1Path, integrity::createSHA256FromFile(file1Path) },
+            { file2Path, integrity::createSHA256FromFile(file2Path) }
+        };
+        FileVerifier::RecordInCacheBatch(batch);
+
+        std::vector<Arquivo> batchCheckFiles = {
+            { 1, batch[0].second, file1Path, false, static_cast<long long>(std::filesystem::file_size(file1Path)) },
+            { 2, batch[1].second, file2Path, false, static_cast<long long>(std::filesystem::file_size(file2Path)) }
+        };
+        int batchUpdates = verifier.CountUpdates(batchCheckFiles);
+        assert(batchUpdates == 0); // Both files verified from updated cache
     }
     catch (...)
     {

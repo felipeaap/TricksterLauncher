@@ -1016,6 +1016,11 @@ void LauncherView::RenderLoginForm(
         sizeof(accountBuffer_),
         inputFlags);
 
+    if (enterAccount && passwordBuffer_[0] == '\0')
+    {
+        ImGui::SetKeyboardFocusHere();
+    }
+
     // Password Input
     ImGui::SetCursorPos(ImVec2(28, bottomCardY + 47));
     ImGui::SetNextItemWidth(210.0f);
@@ -1071,7 +1076,8 @@ void LauncherView::RenderLoginForm(
         !state.isAuthenticating);
     if (fontLarge_) ImGui::PopFont();
 
-    if (!state.isAuthenticating && (connectClicked || enterAccount || enterPass))
+    const bool shouldSubmit = connectClicked || enterPass || (enterAccount && passwordBuffer_[0] != '\0');
+    if (!state.isAuthenticating && shouldSubmit)
     {
         if (events.onConnectClicked)
         {

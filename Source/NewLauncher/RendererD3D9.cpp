@@ -193,6 +193,18 @@ bool RendererD3D9::BeginFrame() noexcept
     if (!device_)
         return false;
 
+    const HRESULT coop = device_->TestCooperativeLevel();
+    if (coop == D3DERR_DEVICELOST)
+    {
+        return false;
+    }
+    if (coop == D3DERR_DEVICENOTRESET)
+    {
+        Logger::Log("RendererD3D9::BeginFrame: device needs reset");
+        Reset();
+        return false;
+    }
+
     device_->SetRenderState(D3DRS_ZENABLE,            FALSE);
     device_->SetRenderState(D3DRS_ALPHABLENDENABLE,   FALSE);
     device_->SetRenderState(D3DRS_SCISSORTESTENABLE,  FALSE);

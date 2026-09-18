@@ -102,6 +102,19 @@ void RunGameLauncherTests()
             assert(cmd.find("-debug -windowed -nosound") != std::string::npos);
             assert(cmd.find("user,user") == std::string::npos);
         }
+
+        // ── Test 7: BuildCommandLine quotes sanitization ──
+        {
+            GameLauncher::Options opt;
+            opt.account = "user\"name";
+            opt.password = "p@ss\"word";
+            opt.region = "thailand";
+
+            GameLauncher launcher(opt);
+            const std::string cmd = launcher.BuildCommandLine(tmpDir);
+
+            assert(cmd.find("username,username,p@ssword,Trickster,0,thailand,|") != std::string::npos);
+        }
     }
     catch (...)
     {

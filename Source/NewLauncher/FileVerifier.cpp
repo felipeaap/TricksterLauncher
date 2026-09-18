@@ -211,17 +211,38 @@ void FileVerifier::RecordInCache(const std::string& filePath, const std::string&
     if (filePath.empty() || fileHash.empty())
         return;
 
-    bool exists = false;
-    long long localSize = 0;
-    unsigned long long lastWriteTime = 0;
-    if (!GetLocalFileInfo(filePath, exists, localSize, lastWriteTime) || !exists)
+    RecordInCacheBatch({ { filePath, fileHash } });
+}
+
+void FileVerifier::RecordInCacheBatch(const std::vector<std::pair<std::string, std::string>>& items)
+{
+    if (items.empty())
         return;
 
     static std::mutex s_recordMutex;
     std::lock_guard<std::mutex> lock(s_recordMutex);
 
     auto cache = LoadHashCache();
-    cache[filePath] = CacheEntry{ localSize, lastWriteTime, fileHash };
-    SaveHashCache(cache);
+    bool modified = false;
+
+    for (const auto& [filePath, fileHash] : items)
+    {
+        if (filePath.empty() || fileHash.empty())
+            continue;
+
+        bool exists = false;
+        long long localSize = 0;
+        unsigned long long lastWriteTime = 0;
+        if (!GetLocalFileInfo(filePath, exists, localSize, lastWriteTime) || !exists)
+            continue;
+
+        cache[filePath] = CacheEntry{ localSize, lastWriteTime, fileHash };
+        modified = true;
+    }
+
+    if (modified)
+    {
+        SaveHashCache(cache);
+    }
 }
 

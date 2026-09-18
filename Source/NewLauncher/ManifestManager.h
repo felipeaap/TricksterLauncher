@@ -16,6 +16,7 @@ public:
 
     int Load(FileList& files, bool isFullCheck, int& localVersion);
     static int Parse(const std::string& consolidated, FileList& files, bool isFullCheck, int& localVersion);
+    static bool IsSafeRelativePath(const std::string& path, std::string* outClean = nullptr) noexcept;
 
 private:
     FetchFunction fetch_;
