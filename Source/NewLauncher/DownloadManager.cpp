@@ -400,10 +400,14 @@ bool DownloadRange(Client& client,
                    const DownloadManager::ProgressCallback& progress,
                    const DownloadManager::SpeedCallback& speedCallback,
                    const std::chrono::steady_clock::time_point& overallStart,
-                   int timeoutSeconds)
+                   int timeoutSeconds,
+                   const DownloadManager::CancelCallback& cancelCheck = {})
 {
     if (start > end)
         return true;
+
+    if (cancelCheck && cancelCheck())
+        return false;
 
     ConfigureClient(client, timeoutSeconds);
 
@@ -420,10 +424,14 @@ bool DownloadRange(Client& client,
 
     long long received = 0;
     const long long expected = end - start + 1;
+    auto lastCallbackTime = std::chrono::steady_clock::now();
 
     const auto response = client.Get(remotePath.c_str(), headers,
         [&](const char* data, size_t length)
         {
+            if (cancelCheck && cancelCheck())
+                return false;
+
             if (received + static_cast<long long>(length) > expected)
                 return false;
 
@@ -434,13 +442,17 @@ bool DownloadRange(Client& client,
             received += static_cast<long long>(length);
             segmentProgress.store(received, std::memory_order_relaxed);
 
-            if (progress)
-                progress(received, expected);
+            const auto now = std::chrono::steady_clock::now();
+            if (now - lastCallbackTime >= std::chrono::milliseconds(16) || received == expected)
+            {
+                lastCallbackTime = now;
+                if (progress)
+                    progress(received, expected);
 
-            const double elapsed = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - overallStart).count();
-            if (speedCallback)
-                speedCallback(elapsed > 0.0 ? received / elapsed : 0.0);
+                const double elapsed = std::chrono::duration<double>(now - overallStart).count();
+                if (speedCallback)
+                    speedCallback(elapsed > 0.0 ? received / elapsed : 0.0);
+            }
 
             return true;
         });
@@ -467,7 +479,7 @@ bool DownloadRange(Client& client,
         }
     }
 
-    return writeOk && response && response->status == 206 && rangeHeaderValid && (received == expected);
+    return writeOk && response && response->status == 206 && rangeHeaderValid && (received == expected) && (!cancelCheck || !cancelCheck());
 }
 
 template <typename Client>
@@ -477,8 +489,12 @@ bool DownloadSingleWithResume(Client& client,
                               long long totalSize,
                               const DownloadManager::ProgressCallback& progress,
                               const DownloadManager::SpeedCallback& speedCallback,
-                              const DownloadManager::Options& options)
+                              const DownloadManager::Options& options,
+                              const DownloadManager::CancelCallback& cancelCheck = {})
 {
+    if (cancelCheck && cancelCheck())
+        return false;
+
     std::error_code error;
     if (partPath.has_parent_path())
     {
@@ -490,17 +506,27 @@ bool DownloadSingleWithResume(Client& client,
     if (std::filesystem::exists(partPath, error))
         offset = static_cast<long long>(std::filesystem::file_size(partPath, error));
 
-    if (error || offset > totalSize)
+    if (error || (totalSize > 0 && offset > totalSize))
     {
         std::filesystem::remove(partPath, error);
         offset = 0;
     }
 
+    if (totalSize > 0 && offset == 0)
+    {
+        if (!PreparePartFile(partPath, totalSize))
+            return false;
+    }
+
     const auto overallStart = std::chrono::steady_clock::now();
     std::atomic<long long> downloadedTotal{ offset };
+    auto lastCallbackTime = std::chrono::steady_clock::now();
 
     for (int attempt = 0; attempt <= options.maxRetries; ++attempt)
     {
+        if (cancelCheck && cancelCheck())
+            return false;
+
         ConfigureClient(client, options.connectionTimeoutSeconds);
 
         httplib::Headers headers;
@@ -514,6 +540,9 @@ bool DownloadSingleWithResume(Client& client,
         const auto response = client.Get(remotePath.c_str(), headers,
             [&](const httplib::Response& res)
             {
+                if (cancelCheck && cancelCheck())
+                    return false;
+
                 if (res.status == 200)
                 {
                     offset = 0;
@@ -522,7 +551,9 @@ bool DownloadSingleWithResume(Client& client,
                 }
                 else if (res.status == 206)
                 {
-                    output.open(partPath, std::ios::binary | (offset > 0 ? std::ios::app : std::ios::trunc));
+                    output.open(partPath, std::ios::binary | (offset > 0 ? (std::ios::in | std::ios::out) : std::ios::trunc));
+                    if (output.is_open() && offset > 0)
+                        output.seekp(offset);
                 }
                 else
                 {
@@ -532,6 +563,9 @@ bool DownloadSingleWithResume(Client& client,
             },
             [&](const char* data, size_t length)
             {
+                if (cancelCheck && cancelCheck())
+                    return false;
+
                 if (!output.is_open())
                     return false;
 
@@ -545,15 +579,20 @@ bool DownloadSingleWithResume(Client& client,
                 received += static_cast<long long>(length);
                 downloadedTotal.store(offset + received, std::memory_order_relaxed);
 
-                if (progress)
-                    progress(downloadedTotal.load(std::memory_order_relaxed), totalSize);
-
-                const double elapsed = std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() - overallStart).count();
-                if (speedCallback)
+                const auto now = std::chrono::steady_clock::now();
+                if (now - lastCallbackTime >= std::chrono::milliseconds(16) ||
+                    (totalSize > 0 && (offset + received) == totalSize))
                 {
-                    const long long current = downloadedTotal.load(std::memory_order_relaxed);
-                    speedCallback(elapsed > 0.0 ? current / elapsed : 0.0);
+                    lastCallbackTime = now;
+                    if (progress)
+                        progress(downloadedTotal.load(std::memory_order_relaxed), totalSize);
+
+                    const double elapsed = std::chrono::duration<double>(now - overallStart).count();
+                    if (speedCallback)
+                    {
+                        const long long current = downloadedTotal.load(std::memory_order_relaxed);
+                        speedCallback(elapsed > 0.0 ? current / elapsed : 0.0);
+                    }
                 }
 
                 return true;
@@ -564,6 +603,9 @@ bool DownloadSingleWithResume(Client& client,
             output.flush();
             output.close();
         }
+
+        if (cancelCheck && cancelCheck())
+            return false;
 
         if (writeFailed)
             return false;
@@ -675,9 +717,13 @@ bool DownloadMulti(const std::string& host,
                    const DownloadManager::SpeedCallback& speedCallback,
                    const DownloadManager::ErrorCallback& errorCallback,
                    const std::string& expectedHash,
-                   const DownloadManager::Options& options)
+                   const DownloadManager::Options& options,
+                   const DownloadManager::CancelCallback& cancelCheck = {})
 {
     if (totalSize <= 0 || options.maxConnections < 2)
+        return false;
+
+    if (cancelCheck && cancelCheck())
         return false;
 
     const long long segmentSize = (std::max)(1LL, options.segmentSizeBytes);
@@ -752,6 +798,9 @@ bool DownloadMulti(const std::string& host,
 
         for (int attempt = 0; attempt <= options.maxRetries; ++attempt)
         {
+            if (cancelCheck && cancelCheck())
+                return false;
+
             segmentProgresses[index].store(0, std::memory_order_relaxed);
 
             auto progressProxy = [&](long long, long long)
@@ -787,6 +836,9 @@ bool DownloadMulti(const std::string& host,
                     return false;
                 return true;
             }
+
+            if (cancelCheck && cancelCheck())
+                return false;
 
             segmentProgresses[index].store(0, std::memory_order_relaxed);
 
@@ -827,18 +879,26 @@ bool DownloadMulti(const std::string& host,
                 {
                     return DownloadRange(*sslClient, remotePath, partPath,
                                          start, end, segProg, progCb, spdCb,
-                                         overallStart, options.connectionTimeoutSeconds);
+                                         overallStart, options.connectionTimeoutSeconds,
+                                         cancelCheck);
                 }
                 else
                 {
                     return DownloadRange(*plainClient, remotePath, partPath,
                                          start, end, segProg, progCb, spdCb,
-                                         overallStart, options.connectionTimeoutSeconds);
+                                         overallStart, options.connectionTimeoutSeconds,
+                                         cancelCheck);
                 }
             };
 
             while (!failed.load(std::memory_order_relaxed))
             {
+                if (cancelCheck && cancelCheck())
+                {
+                    failed.store(true, std::memory_order_relaxed);
+                    break;
+                }
+
                 const size_t index = nextSegment.fetch_add(1, std::memory_order_relaxed);
                 if (index >= segments.size())
                     break;
@@ -855,7 +915,7 @@ bool DownloadMulti(const std::string& host,
     for (auto& worker : workers)
         worker.join();
 
-    if (failed.load(std::memory_order_relaxed))
+    if (failed.load(std::memory_order_relaxed) || (cancelCheck && cancelCheck()))
         return false;
 
     for (const auto& segment : segments)
@@ -937,8 +997,12 @@ bool DownloadManager::Download(const std::string& remotePath,
                                SpeedCallback speed,
                                ErrorCallback errorCallback,
                                const std::string& expectedHash,
-                               long long knownSize) const
+                               long long knownSize,
+                               CancelCallback cancelCheck) const
 {
+    if (cancelCheck && cancelCheck())
+        return false;
+
     const auto overallStartTime = std::chrono::steady_clock::now();
     const std::filesystem::path destination(localPath);
     const auto partPath = MakePartPath(destination);
@@ -966,6 +1030,9 @@ bool DownloadManager::Download(const std::string& remotePath,
             info = ProbeRemote(client, fullRemotePath, options_.connectionTimeoutSeconds);
         }
     }
+
+    if (cancelCheck && cancelCheck())
+        return false;
 
     // 1. Handle valid 0-byte (empty) files
     if (info.exists && info.size == 0)
@@ -997,10 +1064,11 @@ bool DownloadManager::Download(const std::string& remotePath,
     if (isMulti)
     {
         success = DownloadMulti(cleanHost_, port_, useSsl_, fullRemotePath, partPath, metadataPath,
-                                info.size, progress, speed, errorCallback, expectedHash, options_);
+                                info.size, progress, speed, errorCallback, expectedHash, options_,
+                                cancelCheck);
     }
 
-    if (!success)
+    if (!success && (!cancelCheck || !cancelCheck()))
     {
         // Standard single download with resume / fallback
         std::error_code error;
@@ -1017,15 +1085,20 @@ bool DownloadManager::Download(const std::string& remotePath,
         {
             httplib::SSLClient client(cleanHost_, port_);
             success = DownloadSingleWithResume(client, fullRemotePath, partPath,
-                                               targetSize, progress, speed, options_);
+                                               targetSize, progress, speed, options_,
+                                               cancelCheck);
         }
         else
         {
             httplib::Client client(cleanHost_, port_);
             success = DownloadSingleWithResume(client, fullRemotePath, partPath,
-                                               targetSize, progress, speed, options_);
+                                               targetSize, progress, speed, options_,
+                                               cancelCheck);
         }
     }
+
+    if (cancelCheck && cancelCheck())
+        return false;
 
     if (!success)
     {
@@ -1106,29 +1179,60 @@ bool DownloadManager::Download(const std::string& remotePath,
     {
         std::error_code moveError;
         SetFileAttributesW(destination.wstring().c_str(), FILE_ATTRIBUTE_NORMAL);
-        std::filesystem::remove(destination, moveError);
+        const auto backupPath = destination.wstring() + L".orig.tmp";
+        std::filesystem::remove(backupPath, moveError);
         moveError.clear();
-        std::filesystem::rename(partPath, destination, moveError);
-        if (moveError)
+
+        const bool hadExisting = std::filesystem::exists(destination, moveError);
+        moveError.clear();
+        if (hadExisting)
+        {
+            std::filesystem::rename(destination, backupPath, moveError);
+        }
+
+        if (!moveError)
         {
             moveError.clear();
-            std::filesystem::copy_file(
-                partPath,
-                destination,
-                std::filesystem::copy_options::overwrite_existing,
-                moveError);
-
+            std::filesystem::rename(partPath, destination, moveError);
             if (moveError)
             {
-                CleanTemporaryDownloadFiles(destination);
-                const double elapsed = std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() - overallStartTime).count();
-                download_telemetry::Record({ host_, remotePath, 0, elapsed, isMulti ? options_.maxConnections : 1, isMulti, false });
-                if (errorCallback)
-                    errorCallback("Failed to move completed part file to final destination: " + destination.string());
-                return false;
+                moveError.clear();
+                std::filesystem::copy_file(
+                    partPath,
+                    destination,
+                    std::filesystem::copy_options::overwrite_existing,
+                    moveError);
+
+                if (!moveError)
+                {
+                    std::filesystem::remove(partPath, moveError);
+                    moveError.clear();
+                }
             }
-            std::filesystem::remove(partPath, moveError);
+        }
+
+        if (moveError)
+        {
+            // Rollback original file if replacement failed
+            if (hadExisting)
+            {
+                std::error_code rollbackErr;
+                std::filesystem::remove(destination, rollbackErr);
+                rollbackErr.clear();
+                std::filesystem::rename(backupPath, destination, rollbackErr);
+            }
+            CleanTemporaryDownloadFiles(destination);
+            const double elapsed = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - overallStartTime).count();
+            download_telemetry::Record({ host_, remotePath, 0, elapsed, isMulti ? options_.maxConnections : 1, isMulti, false });
+            if (errorCallback)
+                errorCallback("Failed to move completed part file to final destination: " + destination.string());
+            return false;
+        }
+
+        if (hadExisting)
+        {
+            std::filesystem::remove(backupPath, moveError);
         }
     }
 

@@ -44,13 +44,17 @@ bool EndpointManager::Download(const std::string& remotePath,
                                DownloadManager::ProgressCallback progress,
                                DownloadManager::SpeedCallback speed,
                                const std::string& expectedHash,
-                               long long knownSize) const
+                               long long knownSize,
+                               DownloadManager::CancelCallback cancelCheck) const
 {
     const auto rankedHosts = download_telemetry::GetRankedHosts(hosts_);
     for (const auto& host : rankedHosts)
     {
         if (host.empty())
             continue;
+
+        if (cancelCheck && cancelCheck())
+            return false;
 
         DownloadManager manager(host, useSsl_, options_);
         const bool success = manager.Download(
@@ -63,13 +67,18 @@ bool EndpointManager::Download(const std::string& remotePath,
                 Logger::LogError("[" + host + "] " + err);
             },
             expectedHash,
-            knownSize);
+            knownSize,
+            cancelCheck);
 
         if (success)
             return true;
+
+        if (cancelCheck && cancelCheck())
+            return false;
     }
 
-    DownloadManager::CleanTemporaryFiles(localPath);
+    // Do NOT delete .part on network disconnection or mirror timeout —
+    // preserve partial bytes to allow seamless resumption later.
     return false;
 }
 

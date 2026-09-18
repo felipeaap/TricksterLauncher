@@ -13,6 +13,7 @@ public:
     using ProgressCallback = std::function<void(float fileProgress, float totalProgress)>;
     using MessageCallback = std::function<void(const std::string& fileName)>;
     using SpeedCallback = std::function<void(double bytesPerSecond)>;
+    using CancelCallback = std::function<bool()>;
 
     UpdateInstaller(std::vector<std::string> hosts,
                     bool useSsl,
@@ -22,7 +23,8 @@ public:
                  int updateCount,
                  ProgressCallback progress = {},
                  MessageCallback message = {},
-                 SpeedCallback speed = {}) const;
+                 SpeedCallback speed = {},
+                 CancelCallback cancelCheck = {}) const;
 
 private:
     static bool EnsureDirectory(const std::string& path);
@@ -35,7 +37,9 @@ private:
                      int fileIndex,
                      int totalFiles,
                      const ProgressCallback& progress,
-                     const SpeedCallback& speed) const;
+                     const SpeedCallback& speed,
+                     int numWorkers = 1,
+                     CancelCallback cancelCheck = {}) const;
 
     std::vector<std::string> hosts_;
     bool useSsl_;

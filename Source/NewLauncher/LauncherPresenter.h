@@ -50,6 +50,7 @@ private:
     std::atomic<bool> isWorkerDone_{ false };
     std::atomic<bool> isRunning_{ false };
     std::atomic<bool> isMaintenance_{ false };
+    std::atomic<bool> cancelRequested_{ false };
     bool isVerifying_ = false;
     bool shouldClose_ = false;
 

@@ -10,6 +10,7 @@ public:
     using ProgressCallback = std::function<void(long long, long long)>;
     using SpeedCallback = std::function<void(double)>;
     using ErrorCallback = std::function<void(const std::string&)>;
+    using CancelCallback = std::function<bool()>;
 
     struct Options
     {
@@ -31,7 +32,8 @@ public:
                   SpeedCallback speed = {},
                   ErrorCallback errorCallback = {},
                   const std::string& expectedHash = {},
-                  long long knownSize = -1) const;
+                  long long knownSize = -1,
+                  CancelCallback cancelCheck = {}) const;
 
     static void CleanTemporaryFiles(const std::string& localPath);
 

@@ -19,7 +19,8 @@ public:
                   DownloadManager::ProgressCallback progress = {},
                   DownloadManager::SpeedCallback speed = {},
                   const std::string& expectedHash = {},
-                  long long knownSize = -1) const;
+                  long long knownSize = -1,
+                  DownloadManager::CancelCallback cancelCheck = {}) const;
 
 private:
     std::vector<std::string> hosts_;

@@ -95,6 +95,7 @@ void LauncherPresenter::Update() noexcept
 
 void LauncherPresenter::Shutdown() noexcept
 {
+    cancelRequested_.store(true, std::memory_order_release);
     isRunning_.store(false, std::memory_order_release);
     if (workerThread_.joinable())
     {
@@ -291,6 +292,7 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
 
     isWorkerDone_.store(false, std::memory_order_release);
     isRunning_.store(true, std::memory_order_release);
+    cancelRequested_.store(false, std::memory_order_release);
 
     workerThread_ = std::thread([this, isFullCheck]()
     {
@@ -420,6 +422,13 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
                 currentVersion_,
                 updateCount_);
 
+            if (cancelRequested_.load(std::memory_order_acquire))
+            {
+                isWorkerDone_.store(false, std::memory_order_release);
+                isRunning_.store(false, std::memory_order_release);
+                return;
+            }
+
             // If no endpoint response was ever received, server status remains Unknown
             if (LauncherState::serverStatus.load(std::memory_order_relaxed) == ServerStatus::Unknown)
             {
@@ -495,7 +504,8 @@ bool LauncherPresenter::RunInstaller(const std::vector<Arquivo>& files, int pend
             std::snprintf(buffer, sizeof(buffer), "%.2f %s", speed, units[unit]);
             std::lock_guard<std::mutex> lock(LauncherState::speedStringMutex);
             LauncherState::speedString = buffer;
-        });
+        },
+        [this]() { return cancelRequested_.load(std::memory_order_acquire); });
 
     {
         std::lock_guard<std::mutex> lock(LauncherState::speedStringMutex);

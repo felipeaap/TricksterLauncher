@@ -26,8 +26,12 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                               int updateCount,
                               ProgressCallback progress,
                               MessageCallback message,
-                              SpeedCallback speed) const
+                              SpeedCallback speed,
+                              CancelCallback cancelCheck) const
 {
+    if (cancelCheck && cancelCheck())
+        return false;
+
     if (updateCount <= 0)
     {
         if (progress)
@@ -53,6 +57,9 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
     // Strict path validation & pre-create all required destination directories safely
     for (const auto* file : filesToUpdate)
     {
+        if (cancelCheck && cancelCheck())
+            return false;
+
         if (!ManifestManager::IsSafeRelativePath(file->FilePath))
             return false;
 
@@ -70,6 +77,9 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
     {
         for (int i = 0; i < totalFiles; ++i)
         {
+            if (cancelCheck && cancelCheck())
+                return false;
+
             const auto* file = filesToUpdate[i];
             std::string remotePath = file->FilePath;
             std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
@@ -83,7 +93,7 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
             }
 
             if (!DownloadOne(remotePath, file->FilePath, file->FileSize, file->FileHash,
-                             i + 1, totalFiles, progress, speed))
+                             i + 1, totalFiles, progress, speed, 1, cancelCheck))
                 return false;
 
             successfulDownloads.emplace_back(file->FilePath, file->FileHash);
@@ -113,6 +123,12 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
         {
             while (!failed.load(std::memory_order_relaxed))
             {
+                if (cancelCheck && cancelCheck())
+                {
+                    failed.store(true, std::memory_order_relaxed);
+                    break;
+                }
+
                 const size_t index = nextFileIndex.fetch_add(1, std::memory_order_relaxed);
                 if (index >= filesToUpdate.size())
                     break;
@@ -160,7 +176,9 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                     static_cast<int>(index + 1),
                     totalFiles,
                     fileProgressCallback,
-                    fileSpeedCallback);
+                    fileSpeedCallback,
+                    numWorkers,
+                    cancelCheck);
 
                 if (!ok)
                 {
@@ -201,7 +219,7 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
         FileVerifier::RecordInCacheBatch(successfulDownloads);
     }
 
-    if (failed.load(std::memory_order_relaxed))
+    if (failed.load(std::memory_order_relaxed) || (cancelCheck && cancelCheck()))
         return false;
 
     if (progress)
@@ -216,7 +234,9 @@ bool UpdateInstaller::DownloadOne(const std::string& remotePath,
                                   int fileIndex,
                                   int totalFiles,
                                   const ProgressCallback& progress,
-                                  const SpeedCallback& speed) const
+                                  const SpeedCallback& speed,
+                                  int numWorkers,
+                                  CancelCallback cancelCheck) const
 {
     DownloadManager::Options effective = options_;
     const auto policy = download_policy::ForSize(
@@ -226,7 +246,7 @@ bool UpdateInstaller::DownloadOne(const std::string& remotePath,
 
     if (fileSize > 0)
     {
-        effective.maxConnections = policy.connections;
+        effective.maxConnections = (numWorkers > 1) ? 1 : policy.connections;
         effective.segmentSizeBytes = policy.segmentSizeBytes;
         effective.multiConnectionThresholdBytes =
             std::min(options_.multiConnectionThresholdBytes,
@@ -252,7 +272,8 @@ bool UpdateInstaller::DownloadOne(const std::string& remotePath,
         },
         speed,
         expectedHash,
-        fileSize);
+        fileSize,
+        cancelCheck);
 }
 
 bool UpdateInstaller::EnsureDirectory(const std::string& directory)

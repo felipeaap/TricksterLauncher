@@ -199,6 +199,43 @@ void RunDownloadManagerTests()
         assert(std::filesystem::exists(localOut));
         assert(std::filesystem::file_size(localOut) == testData.size());
 
+        // 7. Test Download() with CancelCallback immediately aborting
+        std::filesystem::remove(localOut, ec);
+        std::atomic<bool> cancelNow{ true };
+        bool cancelledOk = dm.Download(
+            "testfile.bin",
+            localOut.string(),
+            [](long long, long long) {},
+            [](double) {},
+            [](const std::string&) {},
+            {},
+            static_cast<long long>(testData.size()),
+            [&]() { return cancelNow.load(); }
+        );
+        assert(!cancelledOk);
+        assert(!std::filesystem::exists(localOut));
+
+        // 8. Test Download() mid-transfer cancellation via CancelCallback
+        std::filesystem::remove(localOut, ec);
+        cancelNow.store(false);
+        int chunkCalls = 0;
+        bool cancelledMidway = dm.Download(
+            "testfile.bin",
+            localOut.string(),
+            [&](long long curr, long long total)
+            {
+                if (++chunkCalls >= 1)
+                    cancelNow.store(true);
+            },
+            [](double) {},
+            [](const std::string&) {},
+            {},
+            static_cast<long long>(testData.size()),
+            [&]() { return cancelNow.load(); }
+        );
+        assert(!cancelledMidway);
+        assert(!std::filesystem::exists(localOut));
+
         // Cleanup
         inFile.close();
         std::filesystem::remove(localOut, ec);
