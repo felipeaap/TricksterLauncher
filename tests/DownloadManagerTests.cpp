@@ -23,52 +23,35 @@ void RunDownloadManagerTests()
     for (size_t i = 0; i < testData.size(); i += 1024)
         testData[i] = static_cast<char>('A' + (i / 1024) % 26);
 
-    svr.Get("/testfile.bin", [&](const httplib::Request& req, httplib::Response& res)
+    svr.Get("/testfile.bin", [&](const httplib::Request&, httplib::Response& res)
     {
-        if (req.has_header("Range"))
-        {
-            std::string range = req.get_header_value("Range");
-            // Basic range parser: bytes=START-END
-            size_t eq = range.find('=');
-            size_t dash = range.find('-', eq);
-            if (eq != std::string::npos && dash != std::string::npos)
-            {
-                size_t start = static_cast<size_t>(std::stoull(range.substr(eq + 1, dash - eq - 1)));
-                size_t end = testData.size() - 1;
-                std::string endStr = range.substr(dash + 1);
-                if (!endStr.empty())
-                    end = static_cast<size_t>(std::stoull(endStr));
-
-                if (start < testData.size() && end >= start)
-                {
-                    size_t len = std::min(end - start + 1, testData.size() - start);
-                    res.status = 206;
-                    res.set_header("Content-Range", "bytes " + std::to_string(start) + "-" +
-                                                    std::to_string(start + len - 1) + "/" +
-                                                    std::to_string(testData.size()));
-                    res.set_header("Accept-Ranges", "bytes");
-                    res.set_content(testData.data() + start, len, "application/octet-stream");
-                    return;
-                }
-            }
-        }
-        res.status = 200;
         res.set_header("Accept-Ranges", "bytes");
-        res.set_content(testData, "application/octet-stream");
+        res.set_content_provider(
+            testData.size(),
+            "application/octet-stream",
+            [&](size_t offset, size_t length, httplib::DataSink& sink)
+            {
+                sink.write(testData.data() + offset, length);
+                return true;
+            }
+        );
     });
 
-    svr.Get("/test_small.txt", [&](const httplib::Request&, httplib::Response& res)
+    auto handleSmallText = [&](const httplib::Request&, httplib::Response& res)
     {
         res.status = 200;
         res.set_content("Hello from mock server!", "text/plain");
-    });
+    };
+    svr.Get("/test_small.txt", handleSmallText);
 
-    svr.Get("/no_range.bin", [&](const httplib::Request&, httplib::Response& res)
+    auto handleNoRange = [&](const httplib::Request&, httplib::Response& res)
     {
         // Explicitly ignores Range requests and always returns HTTP 200
         res.status = 200;
+        res.set_header("Content-Length", std::to_string(testData.size()));
         res.set_content(testData, "application/octet-stream");
-    });
+    };
+    svr.Get("/no_range.bin", handleNoRange);
 
     const int port = 18088;
     std::thread serverThread([&]()
@@ -110,7 +93,7 @@ void RunDownloadManagerTests()
             localOut.string(),
             [&](long long curr, long long total) { totalProgressReceived = curr; },
             [](double) {},
-            [&](const std::string& err) { errorTriggered = true; }
+            [&](const std::string& err) { std::cout << "DownloadManagerTest Error: " << err << std::endl; errorTriggered = true; }
         );
 
         assert(ok);
@@ -123,6 +106,7 @@ void RunDownloadManagerTests()
         std::string downloadedContent((std::istreambuf_iterator<char>(inFile)),
                                       std::istreambuf_iterator<char>());
         assert(downloadedContent == testData);
+        inFile.close();
 
         // 3. Test Download() with hash matching
         const std::string testHash = "dummy_hash_12345";

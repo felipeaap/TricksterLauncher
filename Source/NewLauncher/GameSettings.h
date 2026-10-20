@@ -42,4 +42,9 @@ public:
 
     static const std::vector<ResolutionOption>& GetSupportedResolutions() noexcept;
     static ResolutionOption GetSuggestedResolution() noexcept;
+
+    // Test support / In-memory Mock Mode
+    static void EnableMockMode(bool enable = true) noexcept;
+    static bool IsMockModeEnabled() noexcept;
+    static void SetMockConfig(const GameConfig& config) noexcept;
 };

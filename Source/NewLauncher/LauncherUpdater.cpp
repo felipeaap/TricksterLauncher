@@ -91,28 +91,28 @@ bool LauncherUpdater::Update(const std::filesystem::path& launcherPath,
         return false;
     }
 
-    STARTUPINFOA startupInfo{};
+    STARTUPINFOW startupInfo{};
     startupInfo.cb = sizeof(startupInfo);
     PROCESS_INFORMATION processInfo{};
-    std::string command = "\"" + updaterPath.string() + "\""
-        " --target \"" + launcherPath.string() + "\""
-        " --new \"" + stagedPath.string() + "\""
-        " --backup \"" + backupPath.string() + "\""
-        " --hash \"" + remoteHash + "\""
-        " --pid " + std::to_string(GetCurrentProcessId());
-    std::vector<char> mutableCommand(command.begin(), command.end());
-    mutableCommand.push_back('\0');
+    std::wstring command = L"\"" + updaterPath.wstring() + L"\""
+        L" --target \"" + launcherPath.wstring() + L"\""
+        L" --new \"" + stagedPath.wstring() + L"\""
+        L" --backup \"" + backupPath.wstring() + L"\""
+        L" --hash \"" + std::wstring(remoteHash.begin(), remoteHash.end()) + L"\""
+        L" --pid " + std::to_wstring(GetCurrentProcessId());
+    std::vector<wchar_t> mutableCommand(command.begin(), command.end());
+    mutableCommand.push_back(L'\0');
 
-    if (!CreateProcessA(nullptr,
-                        mutableCommand.data(),
-                        nullptr,
-                        nullptr,
-                        FALSE,
-                        0,
-                        nullptr,
-                        launcherPath.parent_path().string().c_str(),
-                        &startupInfo,
-                        &processInfo))
+    if (!CreateProcessW(nullptr,
+                         mutableCommand.data(),
+                         nullptr,
+                         nullptr,
+                         FALSE,
+                         0,
+                         nullptr,
+                         launcherPath.parent_path().wstring().c_str(),
+                         &startupInfo,
+                         &processInfo))
     {
         std::filesystem::remove(stagedPath, error);
         return false;

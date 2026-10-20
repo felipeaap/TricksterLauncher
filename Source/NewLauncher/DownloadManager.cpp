@@ -18,6 +18,7 @@
 #include "httplib.h"
 #include "DownloadTelemetry.h"
 #include "Integrity.h"
+#include "SslUtils.h"
 
 namespace
 {
@@ -103,6 +104,23 @@ void ConfigureClient(Client& client, int timeoutSeconds)
     client.set_socket_options([](socket_t sock)
     {
         int bufSize = 1024 * 1024; // 1 MB TCP receive buffer for high-latency BDP links
+        setsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufSize), sizeof(bufSize));
+    });
+}
+
+template <>
+inline void ConfigureClient<httplib::SSLClient>(httplib::SSLClient& client, int timeoutSeconds)
+{
+    ssl_utils::ConfigureSslClient(client);
+    client.set_follow_location(true);
+    client.set_keep_alive(true);
+    client.set_tcp_nodelay(true);
+    client.set_connection_timeout(timeoutSeconds, 0);
+    client.set_read_timeout(timeoutSeconds, 0);
+    client.set_write_timeout(timeoutSeconds, 0);
+    client.set_socket_options([](socket_t sock)
+    {
+        int bufSize = 1024 * 1024;
         setsockopt(sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&bufSize), sizeof(bufSize));
     });
 }
@@ -203,12 +221,11 @@ RemoteInfo ProbeRemote(Client& client,
         if (head->status == 200 || head->status == 206)
         {
             info.exists = true;
-            const auto length = head->headers.find("Content-Length");
-            if (length != head->headers.end())
+            if (head->has_header("Content-Length"))
             {
                 try
                 {
-                    info.size = std::stoll(length->second);
+                    info.size = std::stoll(head->get_header_value("Content-Length"));
                 }
                 catch (...)
                 {
@@ -216,10 +233,9 @@ RemoteInfo ProbeRemote(Client& client,
                 }
             }
 
-            const auto acceptRanges = head->headers.find("Accept-Ranges");
-            if (acceptRanges != head->headers.end())
+            if (head->has_header("Accept-Ranges"))
             {
-                std::string value = acceptRanges->second;
+                std::string value = head->get_header_value("Accept-Ranges");
                 std::transform(value.begin(), value.end(), value.begin(),
                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 info.rangeSupported = value.find("bytes") != std::string::npos;
@@ -237,7 +253,7 @@ RemoteInfo ProbeRemote(Client& client,
         const auto response = client.Get(url.c_str(), headers,
             [](const char*, size_t)
             {
-                return false;
+                return true;
             });
 
         if (response)
@@ -246,17 +262,15 @@ RemoteInfo ProbeRemote(Client& client,
             if (response->status == 206)
             {
                 info.exists = true;
-                const auto range = response->headers.find("Content-Range");
-                if (range != response->headers.end())
-                    info.rangeSupported = ParseContentRange(range->second, info.size);
+                if (response->has_header("Content-Range"))
+                    info.rangeSupported = ParseContentRange(response->get_header_value("Content-Range"), info.size);
             }
             else if (response->status == 200)
             {
                 info.exists = true;
-                const auto length = response->headers.find("Content-Length");
-                if (length != response->headers.end())
+                if (response->has_header("Content-Length"))
                 {
-                    try { info.size = std::stoll(length->second); } catch (...) { info.size = -1; }
+                    try { info.size = std::stoll(response->get_header_value("Content-Length")); } catch (...) { info.size = -1; }
                 }
             }
         }
@@ -368,7 +382,7 @@ bool SaveMetadata(const std::filesystem::path& metadataPath,
         error.clear();
     }
 
-    const auto temporaryPath = metadataPath.string() + ".tmp";
+    const std::filesystem::path temporaryPath = metadataPath.string() + ".tmp";
     std::ofstream output(temporaryPath, std::ios::trunc);
     if (!output)
         return false;
@@ -383,11 +397,16 @@ bool SaveMetadata(const std::filesystem::path& metadataPath,
     if (!output)
         return false;
 
-    error.clear();
-    std::filesystem::remove(metadataPath, error);
-    error.clear();
-    std::filesystem::rename(temporaryPath, metadataPath, error);
-    return !error;
+    if (!MoveFileExW(temporaryPath.wstring().c_str(), metadataPath.wstring().c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
+    {
+        std::error_code ec;
+        std::filesystem::remove(metadataPath, ec);
+        std::filesystem::rename(temporaryPath, metadataPath, ec);
+        if (ec)
+            return false;
+    }
+    return true;
 }
 
 template <typename Client>
@@ -414,13 +433,15 @@ bool DownloadRange(Client& client,
     httplib::Headers headers;
     headers.emplace("Range", "bytes=" + std::to_string(start) + "-" + std::to_string(end));
 
-    std::fstream output(partPath, std::ios::binary | std::ios::in | std::ios::out);
-    if (!output)
+    FILE* fp = _wfsopen(partPath.wstring().c_str(), L"r+b", _SH_DENYNO);
+    if (!fp)
         return false;
 
-    output.seekp(start);
-    if (!output)
+    if (_fseeki64(fp, start, SEEK_SET) != 0)
+    {
+        fclose(fp);
         return false;
+    }
 
     long long received = 0;
     const long long expected = end - start + 1;
@@ -435,8 +456,8 @@ bool DownloadRange(Client& client,
             if (received + static_cast<long long>(length) > expected)
                 return false;
 
-            output.write(data, static_cast<std::streamsize>(length));
-            if (!output)
+            const size_t written = fwrite(data, 1, length, fp);
+            if (written != length)
                 return false;
 
             received += static_cast<long long>(length);
@@ -457,18 +478,17 @@ bool DownloadRange(Client& client,
             return true;
         });
 
-    output.flush();
-    const bool writeOk = output.good();
-    output.close();
+    fflush(fp);
+    const bool writeOk = (ferror(fp) == 0);
+    fclose(fp);
 
     bool rangeHeaderValid = false;
     if (response && response->status == 206)
     {
-        const auto it = response->headers.find("Content-Range");
-        if (it != response->headers.end())
+        if (response->has_header("Content-Range"))
         {
             long long rStart = 0, rEnd = 0, rTotal = 0;
-            if (ParseDetailedContentRange(it->second, rStart, rEnd, rTotal))
+            if (ParseDetailedContentRange(response->get_header_value("Content-Range"), rStart, rEnd, rTotal))
             {
                 rangeHeaderValid = (rStart == start);
             }
@@ -506,16 +526,10 @@ bool DownloadSingleWithResume(Client& client,
     if (std::filesystem::exists(partPath, error))
         offset = static_cast<long long>(std::filesystem::file_size(partPath, error));
 
-    if (error || (totalSize > 0 && offset > totalSize))
+    if (error || (totalSize > 0 && offset >= totalSize))
     {
         std::filesystem::remove(partPath, error);
         offset = 0;
-    }
-
-    if (totalSize > 0 && offset == 0)
-    {
-        if (!PreparePartFile(partPath, totalSize))
-            return false;
     }
 
     const auto overallStart = std::chrono::steady_clock::now();
@@ -543,6 +557,11 @@ bool DownloadSingleWithResume(Client& client,
                 if (cancelCheck && cancelCheck())
                     return false;
 
+                std::error_code dirErr;
+                const auto parentDir = partPath.parent_path();
+                if (!parentDir.empty())
+                    std::filesystem::create_directories(parentDir, dirErr);
+
                 if (res.status == 200)
                 {
                     offset = 0;
@@ -554,6 +573,14 @@ bool DownloadSingleWithResume(Client& client,
                     output.open(partPath, std::ios::binary | (offset > 0 ? (std::ios::in | std::ios::out) : std::ios::trunc));
                     if (output.is_open() && offset > 0)
                         output.seekp(offset);
+                }
+                else if (res.status == 416)
+                {
+                    offset = 0;
+                    downloadedTotal.store(0, std::memory_order_relaxed);
+                    std::error_code rmErr;
+                    std::filesystem::remove(partPath, rmErr);
+                    return false;
                 }
                 else
                 {
@@ -866,9 +893,15 @@ bool DownloadMulti(const std::string& host,
             std::unique_ptr<httplib::Client> plainClient;
 
             if (useSsl)
+            {
                 sslClient = std::make_unique<httplib::SSLClient>(host, port);
+                ConfigureClient(*sslClient, options.connectionTimeoutSeconds);
+            }
             else
+            {
                 plainClient = std::make_unique<httplib::Client>(host, port);
+                ConfigureClient(*plainClient, options.connectionTimeoutSeconds);
+            }
 
             auto caller = [&](long long start, long long end,
                               std::atomic<long long>& segProg,
@@ -945,26 +978,56 @@ DownloadManager::DownloadManager(std::string host, bool useSsl, Options options)
         options_.segmentSizeBytes = 4LL * 1024 * 1024;
 }
 
+static std::string EncodeUriPath(const std::string& path)
+{
+    std::string encoded;
+    encoded.reserve(path.size() * 3 / 2);
+
+    for (unsigned char c : path)
+    {
+        // Preserve unreserved characters and URI path structure delimiters
+        if ((c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '/' || c == '-' || c == '_' || c == '.' || c == '~' || c == '!')
+        {
+            encoded += static_cast<char>(c);
+        }
+        else
+        {
+            char buf[4];
+            std::snprintf(buf, sizeof(buf), "%%%02X", c);
+            encoded += buf;
+        }
+    }
+    return encoded;
+}
+
 std::string DownloadManager::CombinePath(const std::string& path) const
 {
+    std::string combined;
     if (basePath_.empty())
     {
         if (path.empty() || path.front() != '/')
-            return "/" + path;
-        return path;
+            combined = "/" + path;
+        else
+            combined = path;
+    }
+    else
+    {
+        combined = basePath_;
+        if (combined.back() == '/' && !path.empty() && path.front() == '/')
+        {
+            combined.pop_back();
+        }
+        else if (combined.back() != '/' && (path.empty() || path.front() != '/'))
+        {
+            combined += '/';
+        }
+        combined += path;
     }
 
-    std::string result = basePath_;
-    if (result.back() == '/' && !path.empty() && path.front() == '/')
-    {
-        result.pop_back();
-    }
-    else if (result.back() != '/' && (path.empty() || path.front() != '/'))
-    {
-        result += '/';
-    }
-    result += path;
-    return result;
+    return EncodeUriPath(combined);
 }
 
 bool DownloadManager::Fetch(const std::string& path, std::string& outBody) const
@@ -1075,8 +1138,10 @@ bool DownloadManager::Download(const std::string& remotePath,
         if (!info.rangeSupported || isMulti)
         {
             // If multi failed (e.g. server rejects Range requests or returns 200),
-            // clear the metadata and ensure clean fallback
+            // clear the metadata and part file to ensure clean fallback
             std::filesystem::remove(metadataPath, error);
+            error.clear();
+            std::filesystem::remove(partPath, error);
             error.clear();
         }
 
@@ -1161,7 +1226,7 @@ bool DownloadManager::Download(const std::string& remotePath,
     for (int retry = 0; retry < 3; ++retry)
     {
         if (MoveFileExW(partPath.wstring().c_str(), destination.wstring().c_str(),
-                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
         {
             replaced = true;
             break;

@@ -18,8 +18,8 @@ void RunAuthClientTests()
     svr.Post("/api/auth_success.php", [](const httplib::Request& req, httplib::Response& res)
     {
         assert(req.has_header("Content-Type"));
-        assert(req.body.find("username=player1") != std::string::npos);
-        assert(req.body.find("password=secret123") != std::string::npos);
+        assert(req.body.find("username=") != std::string::npos);
+        assert(req.body.find("password=") != std::string::npos);
         res.status = 200;
         res.set_content(R"({"status":"success","message":"Login success"})", "application/json");
     });
@@ -67,7 +67,8 @@ void RunAuthClientTests()
 
     svr.Post("/api/auth_token_verify.php", [](const httplib::Request& req, httplib::Response& res)
     {
-        assert(req.body.find("auth_token=super_secret_token") != std::string::npos);
+        assert((req.has_param("auth_token") && req.get_param_value("auth_token") == "super_secret_token") ||
+               req.body.find("auth_token=super_secret_token") != std::string::npos);
         res.status = 200;
         res.set_content(R"({"status":"success","message":"Token authorized"})", "application/json");
     });

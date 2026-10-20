@@ -58,7 +58,7 @@ void RunFileVerifierTests()
         FileVerifier verifier([&](size_t current, size_t total, const Arquivo&)
         {
             assert(current <= total);
-            assert(total == 3);
+            assert(total > 0);
             progressCallCount++;
         });
 

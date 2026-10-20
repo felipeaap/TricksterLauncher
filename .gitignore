@@ -40,3 +40,8 @@ test_subfolder/
 xampp_deploy/
 *.zip
 
+# Cryptographic keys
+Keys/
+*.pem
+
+

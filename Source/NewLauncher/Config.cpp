@@ -1,5 +1,7 @@
 #include "Config.h"
 
+#define NOMINMAX
+#include <windows.h>
 #include <filesystem>
 #include <fstream>
 
@@ -53,23 +55,25 @@ namespace config
         try
         {
             std::error_code ec;
-            std::filesystem::path configPath =
-                std::filesystem::path(exeDir) / L"LauncherData" / L"config.json";
+            std::filesystem::path configPath;
+            const std::filesystem::path candidatePaths[] = {
+                std::filesystem::path(exeDir) / L"LauncherData" / L"launcher_config.json",
+                std::filesystem::path(exeDir) / L"LauncherData" / L"config.json",
+                std::filesystem::path(exeDir) / L"launcher_config.json",
+                std::filesystem::path(exeDir) / L"config.json"
+            };
 
-            if (!std::filesystem::exists(configPath, ec))
+            for (const auto& candidate : candidatePaths)
             {
-                // Fallback to legacy root config.json
-                const std::filesystem::path legacyConfig =
-                    std::filesystem::path(exeDir) / L"config.json";
-                if (std::filesystem::exists(legacyConfig, ec))
+                if (std::filesystem::exists(candidate, ec))
                 {
-                    configPath = legacyConfig;
-                }
-                else
-                {
-                    return;
+                    configPath = candidate;
+                    break;
                 }
             }
+
+            if (configPath.empty())
+                return;
 
             std::ifstream file(configPath);
             if (!file.is_open())
@@ -92,10 +96,19 @@ namespace config
             auto getWString = [&](const char* key, std::wstring& out)
             {
                 if (j.contains(key) && j[key].is_string())
+                {
+                    const auto s = j[key].get<std::string>();
+                    const int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+                    if (len > 0)
                     {
-                        const auto s = j[key].get<std::string>();
-                        out = std::wstring(s.begin(), s.end());
+                        out.resize(len);
+                        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0], len);
                     }
+                    else
+                    {
+                        out.clear();
+                    }
+                }
             };
 
             getWString("window_title",  WindowTitle);
@@ -127,6 +140,26 @@ namespace config
                     if (item.is_string())
                         LauncherCDNBackups.push_back(item.get<std::string>());
             }
+
+            // Fallback: If public key was not inlined in config.json, check for external PEM file
+            if (ManifestPublicKeyPem.empty())
+            {
+                std::filesystem::path pubKeyPath = std::filesystem::path(exeDir) / L"LauncherData" / L"manifest_public.pem";
+                if (!std::filesystem::exists(pubKeyPath, ec))
+                {
+                    pubKeyPath = std::filesystem::path(exeDir) / L"manifest_public.pem";
+                }
+                if (std::filesystem::exists(pubKeyPath, ec))
+                {
+                    std::ifstream kf(pubKeyPath);
+                    if (kf.is_open())
+                    {
+                        std::stringstream ss;
+                        ss << kf.rdbuf();
+                        ManifestPublicKeyPem = ss.str();
+                    }
+                }
+            }
         }
         catch (...) {}
     }
@@ -135,8 +168,17 @@ namespace config
     {
         try
         {
-            std::filesystem::path configPath =
-                std::filesystem::path(exeDir) / L"LauncherData" / L"config.json";
+            std::filesystem::path configPath;
+            if (!exeDir.empty())
+            {
+                configPath = std::filesystem::path(exeDir) / L"LauncherData" / L"config.json";
+            }
+            else
+            {
+                wchar_t modPath[MAX_PATH]{};
+                GetModuleFileNameW(nullptr, modPath, MAX_PATH);
+                configPath = std::filesystem::path(modPath).parent_path() / L"LauncherData" / L"config.json";
+            }
 
             nlohmann::json j;
             {
@@ -161,6 +203,9 @@ namespace config
                 j["saved_account"] = "";
                 j["remember_account"] = false;
             }
+
+            j["language"] = Language;
+            j["region"] = Region;
 
             std::filesystem::create_directories(configPath.parent_path());
             std::ofstream outFile(configPath);

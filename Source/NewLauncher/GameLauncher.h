@@ -21,6 +21,7 @@ public:
     static std::filesystem::path ResolveGamePath(const std::filesystem::path& launcherDirectory, const std::string& gameExecPath = {});
     std::string BuildCommandLine(const std::filesystem::path& launcherDirectory) const;
     bool Launch(const std::filesystem::path& launcherDirectory) const;
+    static bool IsGameRunning() noexcept;
 
 private:
     Options options_;

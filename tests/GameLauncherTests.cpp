@@ -71,9 +71,9 @@ void RunGameLauncherTests()
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
-            // Expected format: "<path>" testuser,testuser,mypassword,Trickster,0,thailand,|
+            // Expected format: "<path>" testuser,testuser,mypassword,Trickster,22,thailand,|
             assert(cmd.find("\"" + (tmpDir / "Trickster/trickster.bin").string() + "\"") == 0);
-            assert(cmd.find("testuser,testuser,mypassword,Trickster,0,thailand,|") != std::string::npos);
+            assert(cmd.find("testuser,testuser,mypassword,Trickster,22,thailand,|") != std::string::npos);
         }
 
         // ── Test 5: BuildCommandLine with custom region ──
@@ -86,7 +86,7 @@ void RunGameLauncherTests()
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
-            assert(cmd.find("player_jp,player_jp,secret_jp,Trickster,0,japan,|") != std::string::npos);
+            assert(cmd.find("player_jp,player_jp,secret_jp,Trickster,22,japan,|") != std::string::npos);
         }
 
         // ── Test 6: BuildCommandLine with custom commandLineArgs overriding credentials ──
@@ -103,7 +103,7 @@ void RunGameLauncherTests()
             assert(cmd.find("user,user") == std::string::npos);
         }
 
-        // ── Test 7: BuildCommandLine quotes sanitization ──
+        // ── Test 7: BuildCommandLine quotes sanitization with age 22 ──
         {
             GameLauncher::Options opt;
             opt.account = "user\"name";
@@ -113,7 +113,76 @@ void RunGameLauncherTests()
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
-            assert(cmd.find("username,username,p@ssword,Trickster,0,thailand,|") != std::string::npos);
+            assert(cmd.find("username,username,p@ssword,Trickster,22,thailand,|") != std::string::npos);
+        }
+
+        // ── Test 8: BuildCommandLine comma sanitization (prevent CSV injection) ──
+        {
+            GameLauncher::Options opt;
+            opt.account = "user,injection";
+            opt.password = "pass,word";
+            opt.region = "thailand";
+
+            GameLauncher launcher(opt);
+            const std::string cmd = launcher.BuildCommandLine(tmpDir);
+
+            // Commas should be stripped from credentials
+            assert(cmd.find("userinjection,userinjection,password,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd.find("user,injection") == std::string::npos);
+        }
+
+        // ── Test 9: Multi-client support (Multiple consecutive independent client launches) ──
+        {
+            // First client instance (Account 1)
+            GameLauncher::Options opt1;
+            opt1.account = "account_primary";
+            opt1.password = "pass123";
+            opt1.region = "thailand";
+            GameLauncher launcher1(opt1);
+            const std::string cmd1 = launcher1.BuildCommandLine(tmpDir);
+
+            // Second client instance (Account 2 - Shop / Stall or Alt)
+            GameLauncher::Options opt2;
+            opt2.account = "account_secondary";
+            opt2.password = "pass456";
+            opt2.region = "thailand";
+            GameLauncher launcher2(opt2);
+            const std::string cmd2 = launcher2.BuildCommandLine(tmpDir);
+
+            // Third client instance (Account 3 - Party member)
+            GameLauncher::Options opt3;
+            opt3.account = "account_tertiary";
+            opt3.password = "pass789";
+            opt3.region = "thailand";
+            GameLauncher launcher3(opt3);
+            const std::string cmd3 = launcher3.BuildCommandLine(tmpDir);
+
+            assert(cmd1.find("account_primary,account_primary,pass123,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd2.find("account_secondary,account_secondary,pass456,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd3.find("account_tertiary,account_tertiary,pass789,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd1 != cmd2);
+            assert(cmd2 != cmd3);
+        }
+
+        // ── Test 10: Dynamic custom executable name support in Config ──
+        {
+            std::filesystem::create_directories(tmpDir / "CustomClient");
+            const std::filesystem::path customBin = tmpDir / "CustomClient" / "my_custom_client.bin";
+            {
+                std::ofstream f(customBin);
+                f << "dummy";
+            }
+
+            GameLauncher::Options opt;
+            opt.account = "custom_user";
+            opt.password = "custom_pass";
+            opt.gameExecPath = "CustomClient/my_custom_client.bin";
+
+            GameLauncher launcher(opt);
+            const std::string cmd = launcher.BuildCommandLine(tmpDir);
+
+            assert(cmd.find("my_custom_client.bin") != std::string::npos);
+            assert(cmd.find("custom_user,custom_user,custom_pass,Trickster,22,thailand,|") != std::string::npos);
         }
     }
     catch (...)

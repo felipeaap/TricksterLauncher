@@ -29,11 +29,20 @@ void RunUpdateInstallerTests()
     const std::string fileContent = "This is a test file content for update installer verification.";
     const std::string fileHash = "e3f1e948c26dd44669866166113b28b76c8c1ee127b38feec4a572c676dff066"; // Calculated below
 
-    svr.Get("/test_update.dat", [&](const httplib::Request&, httplib::Response& res)
+    auto handleFile = [&](const httplib::Request&, httplib::Response& res)
     {
-        res.status = 200;
-        res.set_content(fileContent, "application/octet-stream");
-    });
+        res.set_header("Accept-Ranges", "bytes");
+        res.set_content_provider(
+            fileContent.size(),
+            "application/octet-stream",
+            [&](size_t offset, size_t length, httplib::DataSink& sink)
+            {
+                sink.write(fileContent.data() + offset, length);
+                return true;
+            }
+        );
+    };
+    svr.Get("/nested/path/downloaded_file.dat", handleFile);
 
     const int port = 18092;
     std::thread serverThread([&]()

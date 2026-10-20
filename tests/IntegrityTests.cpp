@@ -46,7 +46,7 @@ void RunIntegrityTests()
                 f << "The quick brown fox jumps over the lazy dog";
             }
             // Known SHA-256 for "The quick brown fox jumps over the lazy dog"
-            const std::string expectedSha = "d7a8fbb307d7809469ca9ab4b008203e90d4f1ec3e3e68cb4e5eef1e2dd73a4b";
+            const std::string expectedSha = "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
             // Known MD5 for "The quick brown fox jumps over the lazy dog"
             const std::string expectedMd5 = "9e107d9d372bb6826bd81d3542a419d6";
 

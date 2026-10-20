@@ -103,7 +103,7 @@ void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& 
 
 bool ManifestManager::IsSafeRelativePath(const std::string& path, std::string* outClean) noexcept
 {
-    if (path.empty())
+    if (path.empty() || path[0] == '/' || path[0] == '\\')
         return false;
 
     // Check for drive letters (e.g. C:) or UNC network paths (\\ or //)
@@ -115,7 +115,7 @@ bool ManifestManager::IsSafeRelativePath(const std::string& path, std::string* o
     try
     {
         std::filesystem::path p(path);
-        if (p.is_absolute())
+        if (p.is_absolute() || p.has_root_path() || p.has_root_name() || p.has_root_directory())
             return false;
 
         std::filesystem::path clean;

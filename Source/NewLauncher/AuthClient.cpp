@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "Logger.h"
+#include "SslUtils.h"
 
 namespace AuthClient
 {
@@ -126,6 +127,7 @@ AuthResponse Authenticate(const std::string& username, const std::string& passwo
         if (parsed.useSsl)
         {
             httplib::SSLClient client(parsed.host, parsed.port);
+            ssl_utils::ConfigureSslClient(client);
             client.set_connection_timeout(kConnectTimeout, 0);
             client.set_read_timeout(kReadTimeout, 0);
             client.set_follow_location(false);
@@ -134,6 +136,9 @@ AuthResponse Authenticate(const std::string& username, const std::string& passwo
                 parsed.path.c_str(),
                 body,
                 "application/x-www-form-urlencoded");
+
+            // Zero sensitive form body containing password immediately after transmission
+            SecureZeroMemory(const_cast<char*>(body.data()), body.size());
 
             if (!res)
             {
@@ -154,6 +159,9 @@ AuthResponse Authenticate(const std::string& username, const std::string& passwo
                 parsed.path.c_str(),
                 body,
                 "application/x-www-form-urlencoded");
+
+            // Zero sensitive form body containing password immediately after transmission
+            SecureZeroMemory(const_cast<char*>(body.data()), body.size());
 
             if (!res)
             {

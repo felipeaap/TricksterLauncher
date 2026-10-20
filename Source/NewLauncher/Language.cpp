@@ -4,7 +4,9 @@
 #include <fstream>
 #include <mutex>
 #include <shared_mutex>
+#include <algorithm>
 
+#include "Config.h"
 #include "json.hpp"
 
 namespace lang
@@ -12,8 +14,9 @@ namespace lang
 namespace
 {
     std::shared_mutex s_langMutex;
+    std::string s_currentLanguage = "en";
 
-    const Dictionary kDefaultLanguages = 
+    const Dictionary kEnglishLanguages = 
     {
         {"splash_check",                 "Verifying file: "},
         {"launcher_waiting_server",      "Waiting for server response..."},
@@ -38,10 +41,12 @@ namespace
         {"launcher_login_connect",       "CONNECT"},
         {"launcher_login_back",          "BACK"},
         {"launcher_login_remember",      "Remember ID"},
+        {"launcher_game_running",        "Trickster is running. Please close the game to update."},
         {"settings_title",               "Game Configuration"},
         {"settings_tab_video",           "Video & Display"},
         {"settings_tab_audio",           "Audio"},
         {"settings_tab_graphics",        "Graphics & Capture"},
+        {"settings_tab_language",        "Language"},
         {"settings_resolution",          "Screen Resolution"},
         {"settings_fullscreen",          "Full Screen"},
         {"settings_sound_enable",        "Enable Sound"},
@@ -58,21 +63,81 @@ namespace
         {"settings_defaults",            "DEFAULTS"},
         {"settings_saved_success",       "Settings saved to registry!"},
         {"settings_suggested_btn",       "Auto-Detect"},
+        {"settings_lang_label",          "Launcher Language"},
+        {"status_online",                "Server Online"},
+        {"status_maintenance",           "Maintenance"},
+        {"status_unknown",               "Unknown"},
     };
-}
 
-Dictionary Languages = kDefaultLanguages;
-
-bool Load(const std::wstring& exeDir, const std::string& languageCode) noexcept
-{
-    try
+    const Dictionary kThaiLanguages =
     {
-        std::unique_lock<std::shared_mutex> lock(s_langMutex);
-        Languages = kDefaultLanguages; // Reset to default base before loading
+        {"splash_check",                 "กำลังตรวจสอบไฟล์: "},
+        {"launcher_waiting_server",      "กำลังรอการตอบกลับจากเซิร์ฟเวอร์..."},
+        {"launcher_checking",            "กำลังเชื่อมต่อเซิร์ฟเวอร์..."},
+        {"launcher_worker_complete",     "อัปเดตเสร็จสมบูรณ์!"},
+        {"launcher_worker_maintenance",  "เซิร์ฟเวอร์ปิดปรับปรุง!"},
+        {"launcher_worker_downloading",  "กำลังดาวน์โหลด"},
+        {"launcher_game_start",          "เริ่มเกม"},
+        {"launcher_options",             "ตั้งค่า"},
+        {"launcher_exit",                "ออก"},
+        {"launcher_verify",              "ตรวจไฟล์"},
+        {"launcher_check",               "ตรวจไฟล์"},
+        {"launcher_site_desc",           "คุณสามารถเข้าชมเว็บไซต์ของเราโดย"},
+        {"launcher_site_click",          "คลิกที่นี่"},
+        {"launcher_update_launch_fail",  "ไม่สามารถเปิดตัวเปิดเกมที่อัปเดตได้"},
+        {"launcher_update_download_fail","ไม่สามารถดาวน์โหลดการอัปเดตได้"},
+        {"launcher_update_check_fail",   "ไม่สามารถตรวจสอบการอัปเดตได้"},
+        {"launcher_filelist_building",   "กำลังสร้างรายการอัปเดต..."},
+        {"launcher_copy_fail",           "ไม่สามารถเปิดตัวเปิดเกมได้!"},
+        {"launcher_login_account",       "ไอดีผู้เล่น"},
+        {"launcher_login_password",      "รหัสผ่าน"},
+        {"launcher_login_connect",       "เข้าสู่ระบบ"},
+        {"launcher_login_back",          "ย้อนกลับ"},
+        {"launcher_login_remember",      "จำไอดี"},
+        {"launcher_game_running",        "เกม Trickster กำลังทำงานอยู่ กรุณาปิดเกมก่อนอัปเดต"},
+        {"settings_title",               "ตั้งค่าเกม"},
+        {"settings_tab_video",           "การแสดงผล"},
+        {"settings_tab_audio",           "เสียง"},
+        {"settings_tab_graphics",        "กราฟิกและภาพ"},
+        {"settings_tab_language",        "ภาษา"},
+        {"settings_resolution",          "ความละเอียดหน้าจอ"},
+        {"settings_fullscreen",          "เต็มจอ"},
+        {"settings_sound_enable",        "เปิดเสียง"},
+        {"settings_sound_stereo",        "ระบบเสียงสเตอริโอ (2 ช่อง)"},
+        {"settings_sound_freq",          "ความถี่"},
+        {"settings_sound_bit",           "บิตเรต"},
+        {"settings_sound_channels",      "ช่องสัญญาณเสียงสูงสุด"},
+        {"settings_3d_effect",           "เปิดใช้เอฟเฟกต์ 3D"},
+        {"settings_map_effect",          "เปิดใช้เอฟเฟกต์แผนที่"},
+        {"settings_capture_format",      "รูปแบบภาพหน้าจอ"},
+        {"settings_capture_quality",     "คุณภาพ JPEG"},
+        {"settings_save",                "บันทึก"},
+        {"settings_cancel",              "ยกเลิก"},
+        {"settings_defaults",            "ค่าเริ่มต้น"},
+        {"settings_saved_success",       "บันทึกการตั้งค่าลงในรีจิสทรีสำเร็จ!"},
+        {"settings_suggested_btn",       "ตรวจจับอัตโนมัติ"},
+        {"settings_lang_label",          "ภาษาของตัวเปิดเกม"},
+        {"status_online",                "เซิร์ฟเวอร์เปิด"},
+        {"status_maintenance",           "ปิดปรับปรุง"},
+        {"status_unknown",               "กำลังตรวจสอบ"},
+    };
 
-        if (languageCode.empty() || languageCode == "en" || languageCode == "en-us")
+    bool InternalLoad(const std::wstring& exeDir, const std::string& languageCode) noexcept
+    {
+        std::string codeLower;
+        codeLower.reserve(languageCode.size());
+        for (char c : languageCode)
+            codeLower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+
+        if (codeLower == "th" || codeLower == "th-th" || codeLower == "thai" || codeLower == "thailand")
         {
-            // Already default English
+            Languages = kThaiLanguages;
+            s_currentLanguage = "th";
+        }
+        else
+        {
+            Languages = kEnglishLanguages;
+            s_currentLanguage = "en";
         }
 
         const std::string langFile = languageCode + ".json";
@@ -89,6 +154,7 @@ bool Load(const std::wstring& exeDir, const std::string& languageCode) noexcept
         candidates.push_back(std::filesystem::path(L"lang") / wLangFile);
         candidates.push_back(std::filesystem::path(wLangFile));
 
+        bool loadedFromFile = false;
         for (const auto& path : candidates)
         {
             std::error_code ec;
@@ -110,12 +176,85 @@ bool Load(const std::wstring& exeDir, const std::string& languageCode) noexcept
                     Languages[it.key()] = it.value().get<std::string>();
                 }
             }
-            return true;
+            loadedFromFile = true;
+            break;
         }
+
+        return loadedFromFile;
+    }
+}
+
+Dictionary Languages = kEnglishLanguages;
+
+bool Load(const std::wstring& exeDir, const std::string& languageCode) noexcept
+{
+    try
+    {
+        std::unique_lock<std::shared_mutex> lock(s_langMutex);
+
+        std::string targetCode = languageCode;
+        if (targetCode.empty())
+        {
+            if (config::Region == "thailand")
+                targetCode = "th";
+            else
+                targetCode = "en";
+        }
+
+        const bool loaded = InternalLoad(exeDir, targetCode);
+
+        // Keep config region aligned
+        if (s_currentLanguage == "th")
+        {
+            config::Language = "th";
+            config::Region = "thailand";
+        }
+        else
+        {
+            config::Language = "en";
+            config::Region = "english";
+        }
+
+        return loaded || (targetCode == "en" || targetCode == "en-us" || targetCode == "th" || targetCode == "th-th");
     }
     catch (...) {}
 
     return false;
+}
+
+void SetLanguage(const std::string& languageCode, const std::wstring& exeDir) noexcept
+{
+    try
+    {
+        std::unique_lock<std::shared_mutex> lock(s_langMutex);
+        InternalLoad(exeDir, languageCode);
+
+        if (s_currentLanguage == "th")
+        {
+            config::Language = "th";
+            config::Region = "thailand";
+        }
+        else
+        {
+            config::Language = "en";
+            config::Region = "english";
+        }
+
+        config::Save(exeDir);
+    }
+    catch (...) {}
+}
+
+std::string GetCurrentLanguage() noexcept
+{
+    std::shared_lock<std::shared_mutex> lock(s_langMutex);
+    return s_currentLanguage;
+}
+
+bool IsThai() noexcept
+{
+    std::shared_lock<std::shared_mutex> lock(s_langMutex);
+    return s_currentLanguage == "th" || s_currentLanguage == "th-th";
 }
 
 std::string GetString(const std::string& key) noexcept 
@@ -126,6 +265,11 @@ std::string GetString(const std::string& key) noexcept
         auto it = Languages.find(key);
         if (it != Languages.end())
             return it->second;
+
+        // Fallback to English dictionary if missing in current language
+        auto fallbackIt = kEnglishLanguages.find(key);
+        if (fallbackIt != kEnglishLanguages.end())
+            return fallbackIt->second;
     }
     catch (...) {}
 

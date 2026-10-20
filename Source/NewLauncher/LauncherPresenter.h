@@ -26,8 +26,8 @@ public:
 
     LauncherViewEvents CreateViewEvents() noexcept;
 
-    bool ShouldClose() const noexcept { return shouldClose_; }
-    void RequestClose() noexcept { shouldClose_ = true; }
+    bool ShouldClose() const noexcept { return shouldClose_.load(std::memory_order_relaxed); }
+    void RequestClose() noexcept { shouldClose_.store(true, std::memory_order_release); }
 
     void OnPlay() noexcept;
     void OnConnect(const std::string& account, const std::string& password, bool saveAccount) noexcept;
@@ -42,7 +42,7 @@ private:
     std::string FetchFromCDN(const std::string& path) const;
     void CheckUpdatesAsync(bool isFullCheck);
     bool RunInstaller(const std::vector<Arquivo>& files, int pendingUpdateCount);
-    void LaunchGame(const std::string& account = "", const std::string& password = "");
+    bool LaunchGame(const std::string& account = "", const std::string& password = "");
     void CheckSelfUpdate();
     std::filesystem::path GetGamePath() const;
 
@@ -52,7 +52,7 @@ private:
     std::atomic<bool> isMaintenance_{ false };
     std::atomic<bool> cancelRequested_{ false };
     bool isVerifying_ = false;
-    bool shouldClose_ = false;
+    std::atomic<bool> shouldClose_{ false };
 
     int localVersion_ = 0;
     int currentVersion_ = 0;

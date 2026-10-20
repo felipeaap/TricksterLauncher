@@ -404,16 +404,17 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
         // 4. Tab Switchers
         const float tabY = headerH + 10.0f;
         const float tabH = 30.0f;
-        const float tabW = (modalW - 36.0f - 16.0f) / 3.0f;
+        const float tabW = (modalW - 36.0f - 24.0f) / 4.0f;
 
-        const std::string tabTitles[3] = {
+        const std::string tabTitles[4] = {
             lang::GetString("settings_tab_video"),
             lang::GetString("settings_tab_audio"),
-            lang::GetString("settings_tab_graphics")
+            lang::GetString("settings_tab_graphics"),
+            lang::GetString("settings_tab_language")
         };
 
         if (fontSmall) ImGui::PushFont(fontSmall);
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < 4; ++i)
         {
             const float tabX = 18.0f + i * (tabW + 8.0f);
             ImGui::SetCursorPos(ImVec2(tabX, tabY));
@@ -499,7 +500,9 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
             curY += 26.0f;
 
             // Resolution Combo Box
-            const auto& resolutions = GameSettings::GetSupportedResolutions();
+            const auto& baseResolutions = GameSettings::GetSupportedResolutions();
+            std::vector<ResolutionOption> resolutions = baseResolutions;
+            bool foundRes = false;
             int currentResIdx = 1;
             for (size_t i = 0; i < resolutions.size(); ++i)
             {
@@ -507,8 +510,19 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
                     resolutions[i].height == pendingConfig_.heightPixel)
                 {
                     currentResIdx = static_cast<int>(i);
+                    foundRes = true;
                     break;
                 }
+            }
+
+            if (!foundRes && pendingConfig_.widthPixel > 0 && pendingConfig_.heightPixel > 0)
+            {
+                ResolutionOption customRes;
+                customRes.width = pendingConfig_.widthPixel;
+                customRes.height = pendingConfig_.heightPixel;
+                customRes.label = std::to_string(customRes.width) + " x " + std::to_string(customRes.height) + " (Custom)";
+                resolutions.push_back(customRes);
+                currentResIdx = static_cast<int>(resolutions.size() - 1);
             }
 
             ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
@@ -665,6 +679,45 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
                         pendingConfig_.captureQuality = qualLabels[q];
                 }
                 ImGui::EndCombo();
+            }
+            if (fontRegular) ImGui::PopFont();
+        }
+        else if (activeTab_ == 3)
+        {
+            // ── Language Tab ──
+            float curY = contentY + 24.0f;
+            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
+            if (fontBold) ImGui::PushFont(fontBold);
+            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_lang_label").c_str());
+            if (fontBold) ImGui::PopFont();
+            curY += 36.0f;
+
+            const bool isThai = lang::IsThai();
+
+            // English Option
+            ImGui::SetCursorPos(ImVec2(contentX + 24.0f, curY));
+            if (fontRegular) ImGui::PushFont(fontRegular);
+            bool selectEn = !isThai;
+            if (ImGui::RadioButton("English (US)  -  Game Flag: [english]", selectEn))
+            {
+                if (isThai)
+                {
+                    lang::SetLanguage("en");
+                }
+            }
+            if (fontRegular) ImGui::PopFont();
+            curY += 40.0f;
+
+            // Thai Option
+            ImGui::SetCursorPos(ImVec2(contentX + 24.0f, curY));
+            if (fontRegular) ImGui::PushFont(fontRegular);
+            bool selectTh = isThai;
+            if (ImGui::RadioButton("ภาษาไทย (Thai)  -  Game Flag: [thailand]", selectTh))
+            {
+                if (!isThai)
+                {
+                    lang::SetLanguage("th");
+                }
             }
             if (fontRegular) ImGui::PopFont();
         }

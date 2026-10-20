@@ -504,7 +504,7 @@ int main(int argc, char* argv[])
         {
             privateKeyPath = argv[++i];
         }
-        else if ((arg == "-g" || arg == "--genkey") && i + 1 < argc)
+        else if ((arg == "-g" || arg == "--genkey" || arg == "--generate-keys" || arg == "--gen-key" || arg == "--generate-key") && i + 1 < argc)
         {
             genKeyDir = argv[++i];
         }
@@ -571,6 +571,35 @@ int main(int argc, char* argv[])
         if (fs::exists(L"Update", ecCheck))
         {
             updateDir = "Update";
+        }
+    }
+
+    // Auto-detect private key if not explicitly provided via command line
+    if (privateKeyPath.empty())
+    {
+        wchar_t exePathBuf[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH);
+        const fs::path exeDir = fs::path(exePathBuf).parent_path();
+
+        const fs::path candidates[] = {
+            "private_key.pem",
+            "Keys/private_key.pem",
+            "../Keys/private_key.pem",
+            exeDir / "private_key.pem",
+            exeDir / "Keys" / "private_key.pem",
+            exeDir.parent_path() / "Keys" / "private_key.pem",
+            exeDir.parent_path().parent_path() / "Keys" / "private_key.pem"
+        };
+
+        for (const auto& cand : candidates)
+        {
+            std::error_code ecKey;
+            if (fs::exists(cand, ecKey) && !fs::is_directory(cand, ecKey))
+            {
+                privateKeyPath = utf16ToUtf8(cand.wstring());
+                std::cout << "[INFO] Private key automatically detected at: " << privateKeyPath << std::endl;
+                break;
+            }
         }
     }
 

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <iostream>
 #include <utility>
 
 #include "DownloadTelemetry.h"
@@ -65,6 +66,7 @@ bool EndpointManager::Download(const std::string& remotePath,
             [host](const std::string& err)
             {
                 Logger::LogError("[" + host + "] " + err);
+                std::cerr << "EndpointManager Error: [" << host << "] " << err << std::endl;
             },
             expectedHash,
             knownSize,

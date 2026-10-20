@@ -56,8 +56,8 @@ std::string LauncherPresenter::FetchFromCDN(const std::string& path) const
 
 std::filesystem::path LauncherPresenter::GetGamePath() const
 {
-    char buffer[MAX_PATH]{};
-    GetModuleFileNameA(nullptr, buffer, MAX_PATH);
+    wchar_t buffer[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buffer, MAX_PATH);
     return std::filesystem::path(buffer).parent_path();
 }
 
@@ -144,6 +144,12 @@ void LauncherPresenter::OnConnect(
         return;
     }
 
+    if (account.find(',') != std::string::npos || password.find(',') != std::string::npos)
+    {
+        LauncherState::SetAuthError("Account ID and password cannot contain commas (,).");
+        return;
+    }
+
     if (workerThread_.joinable())
     {
         workerThread_.join();
@@ -153,7 +159,7 @@ void LauncherPresenter::OnConnect(
     LauncherState::SetAuthenticating(true);
     LauncherState::SetAuthError("");
 
-    workerThread_ = std::thread([this, account, password, saveAccount]()
+    workerThread_ = std::thread([this, account, password, saveAccount]() mutable
     {
         try
         {
@@ -166,27 +172,43 @@ void LauncherPresenter::OnConnect(
                 config::SavedAccount = saveAccount ? account : "";
                 config::Save(L"");
 
-                LauncherState::SetStatus("Authentication successful!");
+                LauncherState::SetStatus("Launching game...");
                 LauncherState::SetAuthenticating(false);
                 isRunning_.store(false, std::memory_order_release);
 
-                LaunchGame(account, password);
-                shouldClose_ = true;
+                const bool launched = LaunchGame(account, password);
+                SecureZeroMemory(const_cast<char*>(password.data()), password.size());
+
+                if (launched)
+                {
+                    shouldClose_.store(true, std::memory_order_release);
+                }
+                else
+                {
+                    const std::string err = "Failed to launch game executable. Please check your antivirus or run Check Files.";
+                    Logger::LogError("OnConnect: " + err);
+                    LauncherState::SetAuthError(err);
+                    LauncherState::SetStatus(err);
+                    shouldClose_.store(false, std::memory_order_release);
+                }
                 return;
             }
 
+            SecureZeroMemory(const_cast<char*>(password.data()), password.size());
             Logger::LogError("Authentication failed: " + authResponse.message);
             LauncherState::SetAuthError(authResponse.message);
             LauncherState::SetStatus(authResponse.message);
         }
         catch (const std::exception& ex)
         {
+            SecureZeroMemory(const_cast<char*>(password.data()), password.size());
             Logger::LogError(std::string("Auth thread exception: ") + ex.what());
             LauncherState::SetAuthError("Failed to connect to authentication server.");
             LauncherState::SetStatus("Authentication error");
         }
         catch (...)
         {
+            SecureZeroMemory(const_cast<char*>(password.data()), password.size());
             Logger::LogError("Auth thread unknown exception");
             LauncherState::SetAuthError("Unknown authentication error.");
             LauncherState::SetStatus("Authentication error");
@@ -199,6 +221,10 @@ void LauncherPresenter::OnConnect(
 
 void LauncherPresenter::OnCheckFiles() noexcept
 {
+    if (isRunning_.load(std::memory_order_acquire))
+    {
+        return;
+    }
     LauncherState::SetButtons(false, false, false);
     CheckUpdatesAsync(true);
 }
@@ -210,18 +236,42 @@ void LauncherPresenter::OnOption() noexcept
 
 void LauncherPresenter::OnExit() noexcept
 {
-    shouldClose_ = true;
+    shouldClose_.store(true, std::memory_order_release);
 }
 
 void LauncherPresenter::OnOpenLink(const std::string& url) noexcept
 {
-    if (!url.empty())
+    if (url.empty())
+        return;
+
+    std::string lowerUrl;
+    lowerUrl.reserve(url.size());
+    for (char c : url)
     {
-        ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (static_cast<unsigned char>(c) < 32 || c == 127)
+        {
+            Logger::LogError("Security: Blocked link containing control characters.");
+            return;
+        }
+        lowerUrl.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+
+    if (lowerUrl.rfind("http://", 0) != 0 && lowerUrl.rfind("https://", 0) != 0)
+    {
+        Logger::LogError("Security: Blocked non-http(s) link: " + url);
+        return;
+    }
+
+    const int len = MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, nullptr, 0);
+    if (len > 0)
+    {
+        std::wstring wideUrl(len, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, wideUrl.data(), len);
+        ShellExecuteW(nullptr, L"open", wideUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 }
 
-void LauncherPresenter::LaunchGame(const std::string& account, const std::string& password)
+bool LauncherPresenter::LaunchGame(const std::string& account, const std::string& password)
 {
     GameLauncher::Options options;
     options.account = account;
@@ -230,18 +280,34 @@ void LauncherPresenter::LaunchGame(const std::string& account, const std::string
     options.region = config::Region;
 
     GameLauncher launcher(options);
-    if (launcher.Launch(GetGamePath()))
-        ExitProcess(0);
+    const auto gamePath = GetGamePath();
+    const auto resolved = GameLauncher::ResolveGamePath(gamePath, options.gameExecPath);
+
+    std::error_code ec;
+    if (!std::filesystem::exists(resolved, ec))
+    {
+        Logger::LogError("LaunchGame: Executable does not exist at " + resolved.string());
+        return false;
+    }
+
+    if (launcher.Launch(gamePath))
+    {
+        Logger::Log("LaunchGame: Game process created successfully for " + resolved.string());
+        return true;
+    }
+
+    Logger::LogError("LaunchGame: Failed to launch game executable at " + resolved.string());
+    return false;
 }
 
 void LauncherPresenter::CheckSelfUpdate()
 {
     const std::string launcherName = "Splash.exe";
 
-    char exePath[MAX_PATH]{};
-    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-    const std::string currentExe = exePath;
-    const std::filesystem::path launcherPath(currentExe);
+    wchar_t exePath[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    const std::filesystem::path launcherPath(exePath);
+    const std::string currentExe = launcherPath.string();
 
     // Clean leftover backup/temp files from previous updater runs
     std::error_code ec;
@@ -284,6 +350,9 @@ void LauncherPresenter::CheckSelfUpdate()
 
 void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
 {
+    if (isRunning_.load(std::memory_order_acquire))
+        return;
+
     if (!fileList_.empty() && !isWorkerDone_.load(std::memory_order_acquire))
         return;
 
@@ -358,10 +427,10 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
                 remoteLauncherHash.erase(0, remoteLauncherHash.find_first_not_of(" \n\r\t"));
 
                 const std::string launcherName = "Splash.exe";
-                char exePath[MAX_PATH]{};
-                GetModuleFileNameA(nullptr, exePath, MAX_PATH);
-                const std::string currentExe = exePath;
-                const std::filesystem::path launcherPath(currentExe);
+                wchar_t exePath[MAX_PATH]{};
+                GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+                const std::filesystem::path launcherPath(exePath);
+                const std::string currentExe = launcherPath.string();
 
                 LauncherUpdater updater(GetEndpoints(), config::IsCDNUsingSSL);
                 updater.Update(
@@ -434,6 +503,16 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
             {
                 std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
                 LauncherState::fileString = lang::GetString("launcher_update_check_fail");
+                isWorkerDone_.store(false, std::memory_order_release);
+                isRunning_.store(false, std::memory_order_release);
+                return;
+            }
+
+            if (updateCount_ > 0 && GameLauncher::IsGameRunning())
+            {
+                std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                LauncherState::fileString = lang::GetString("launcher_game_running");
+                Logger::LogError("CheckUpdatesAsync: Cannot apply updates because game is currently running.");
                 isWorkerDone_.store(false, std::memory_order_release);
                 isRunning_.store(false, std::memory_order_release);
                 return;

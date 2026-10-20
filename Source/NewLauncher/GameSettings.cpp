@@ -19,6 +19,10 @@ namespace
         { 1920, 1080, "1920 x 1080 (16:9 Full HD)" }
     };
 
+    bool s_mockMode = false;
+    bool s_hasMockConfig = false;
+    GameConfig s_mockConfig;
+
     DWORD ReadDword(HKEY hKey, const wchar_t* valueName, DWORD defaultValue) noexcept
     {
         DWORD type = 0;
@@ -161,6 +165,11 @@ GameConfig GameSettings::GetDefaults() noexcept
 
 GameConfig GameSettings::Load() noexcept
 {
+    if (s_mockMode)
+    {
+        return s_hasMockConfig ? s_mockConfig : GetDefaults();
+    }
+
     GameConfig cfg = GetDefaults();
     HKEY hKey = nullptr;
 
@@ -251,6 +260,16 @@ static bool TrySaveToKey(HKEY root, const wchar_t* subKey, REGSAM accessFlags, c
 
 bool GameSettings::Save(const GameConfig& config) noexcept
 {
+    if (s_mockMode)
+    {
+        s_mockConfig = config;
+        s_hasMockConfig = true;
+        Logger::Log("GameSettings: [Mock Mode] Saved settings to memory (" +
+            std::to_string(config.widthPixel) + "x" + std::to_string(config.heightPixel) +
+            ", fs=" + std::to_string(config.fullScreen ? 1 : 0) + ").");
+        return true;
+    }
+
     bool hkcuOk = false;
 
     // 1. Try standard HKCU with KEY_SET_VALUE | KEY_QUERY_VALUE | KEY_CREATE_SUB_KEY
@@ -278,4 +297,25 @@ bool GameSettings::Save(const GameConfig& config) noexcept
     }
 
     return hkcuOk;
+}
+
+void GameSettings::EnableMockMode(bool enable) noexcept
+{
+    s_mockMode = enable;
+    if (!enable)
+    {
+        s_hasMockConfig = false;
+        s_mockConfig = GetDefaults();
+    }
+}
+
+bool GameSettings::IsMockModeEnabled() noexcept
+{
+    return s_mockMode;
+}
+
+void GameSettings::SetMockConfig(const GameConfig& config) noexcept
+{
+    s_mockConfig = config;
+    s_hasMockConfig = true;
 }

@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <thread>
 #include "GameSettings.h"
 #include "SetupModal.h"
 #include "LauncherState.h"
@@ -36,7 +37,7 @@ class LauncherView
 {
 public:
     LauncherView() = default;
-    ~LauncherView() = default;
+    ~LauncherView();
 
     static constexpr int kWidth = 538;
     static constexpr int kHeight = 480;
@@ -162,6 +163,10 @@ private:
     std::mutex drillMutex_;
     std::unique_ptr<DecodedDrillData> pendingDrill_;
     std::atomic<bool> drillLoading_{ false };
+
+    std::thread heroLoaderThread_;
+    std::thread drillLoaderThread_;
+    std::atomic<bool> abortTextureLoading_{ false };
 
     void ProcessPendingTextureUploads() noexcept;
 };

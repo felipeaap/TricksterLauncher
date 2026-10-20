@@ -21,6 +21,19 @@
 #include "Language.h"
 #include "Logger.h"
 
+LauncherView::~LauncherView()
+{
+    abortTextureLoading_.store(true, std::memory_order_release);
+    if (heroLoaderThread_.joinable())
+        heroLoaderThread_.join();
+    if (drillLoaderThread_.joinable())
+        drillLoaderThread_.join();
+    UnloadHeroTexture();
+    UnloadDrillTexture();
+    SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
+    SecureZeroMemory(accountBuffer_, sizeof(accountBuffer_));
+}
+
 void LauncherView::Initialize() noexcept
 {
     ImGuiStyle& style = ImGui::GetStyle();
@@ -35,36 +48,61 @@ void LauncherView::Initialize() noexcept
     std::string fontBoldPath = std::string(windowsDir) + "\\Fonts\\segoeuib.ttf";
     std::string fontRegPath = std::string(windowsDir) + "\\Fonts\\segoeui.ttf";
 
+    std::string thaiFontPath = std::string(windowsDir) + "\\Fonts\\LeelawUI.ttf";
+    std::string thaiFontBoldPath = std::string(windowsDir) + "\\Fonts\\LeelawUIb.ttf";
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(thaiFontPath, ec))
+        {
+            thaiFontPath = std::string(windowsDir) + "\\Fonts\\tahoma.ttf";
+            thaiFontBoldPath = std::string(windowsDir) + "\\Fonts\\tahomabd.ttf";
+        }
+    }
+
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
-    const ImWchar* glyphRanges = io.Fonts->GetGlyphRangesDefault();
+    static const ImWchar thaiGlyphRanges[] = {
+        0x0E00, 0x0E7F, // Thai unicode block
+        0
+    };
     const float smallFontSize = 13.0f;
     const float baseFontSize = 14.5f;
     const float boldFontSize = 16.5f;
     const float largeFontSize = 19.0f;
 
-    auto LoadFont = [&](const char* path, float size) -> ImFont*
+    auto LoadFont = [&](const char* latinPath, const char* thaiPath, float size) -> ImFont*
     {
         ImFontConfig fontCfg;
         fontCfg.MergeMode = false;
-        return io.Fonts->AddFontFromFileTTF(path, size, &fontCfg, glyphRanges);
+        ImFont* f = io.Fonts->AddFontFromFileTTF(latinPath, size, &fontCfg, io.Fonts->GetGlyphRangesDefault());
+        if (!f)
+            return nullptr;
+
+        std::error_code ec;
+        if (thaiPath && std::filesystem::exists(thaiPath, ec))
+        {
+            ImFontConfig thaiCfg;
+            thaiCfg.MergeMode = true;
+            io.Fonts->AddFontFromFileTTF(thaiPath, size, &thaiCfg, thaiGlyphRanges);
+        }
+        return f;
     };
 
-    fontSmall_ = LoadFont(fontBoldPath.c_str(), smallFontSize);
+    fontSmall_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), smallFontSize);
     if (!fontSmall_)
-        fontSmall_ = LoadFont(fontRegPath.c_str(), smallFontSize);
+        fontSmall_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), smallFontSize);
 
-    fontRegular_ = LoadFont(fontBoldPath.c_str(), baseFontSize);
+    fontRegular_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), baseFontSize);
     if (!fontRegular_)
-        fontRegular_ = LoadFont(fontRegPath.c_str(), baseFontSize);
+        fontRegular_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), baseFontSize);
 
-    fontBold_ = LoadFont(fontBoldPath.c_str(), boldFontSize);
+    fontBold_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), boldFontSize);
     if (!fontBold_)
-        fontBold_ = LoadFont(fontRegPath.c_str(), boldFontSize);
+        fontBold_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), boldFontSize);
 
-    fontLarge_ = LoadFont(fontBoldPath.c_str(), largeFontSize);
+    fontLarge_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), largeFontSize);
     if (!fontLarge_)
-        fontLarge_ = LoadFont(fontRegPath.c_str(), largeFontSize);
+        fontLarge_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), largeFontSize);
 
     io.FontDefault = fontRegular_ ? fontRegular_ : (io.Fonts->Fonts.empty() ? nullptr : io.Fonts->Fonts[0]);
     io.Fonts->Build();
@@ -583,11 +621,11 @@ static void RenderMascotDrillIndicator(
     float time,
     bool isDownloading) noexcept
 {
-    if (!dl) return;
+    if (!dl || !isDownloading) return;
 
     // Drilling vibration jitter while active
-    const float jitterY = isDownloading ? (sinf(time * 35.0f) * 0.7f) : 0.0f;
-    const float jitterX = isDownloading ? (cosf(time * 28.0f) * 0.35f) : 0.0f;
+    const float jitterY = sinf(time * 35.0f) * 0.5f;
+    const float jitterX = cosf(time * 28.0f) * 0.25f;
     const ImVec2 baseTip(tipPos.x + jitterX, tipPos.y + jitterY);
 
     // 1. Floating sparkling stars around the mascot (Cyan, Gold, Pink, White)
@@ -595,102 +633,67 @@ static void RenderMascotDrillIndicator(
     const float s2Alpha = cosf(time * 5.0f + 1.2f) * 0.35f + 0.65f;
     const float s3Alpha = sinf(time * 7.0f + 2.5f) * 0.35f + 0.65f;
 
-    RenderSparkleStar(dl, ImVec2(baseTip.x - 14.0f, baseTip.y - 22.0f + sinf(time * 3.0f) * 2.0f), 4.5f, IM_COL32(56, 189, 248, 255), s1Alpha);
-    RenderSparkleStar(dl, ImVec2(baseTip.x + 14.0f, baseTip.y - 24.0f + cosf(time * 3.5f) * 2.0f), 4.0f, IM_COL32(251, 191, 36, 255), s2Alpha);
-    RenderSparkleStar(dl, ImVec2(baseTip.x - 16.0f, baseTip.y - 10.0f + sinf(time * 4.0f) * 1.5f), 3.5f, IM_COL32(244, 114, 182, 255), s3Alpha);
-    RenderSparkleStar(dl, ImVec2(baseTip.x + 16.0f, baseTip.y - 12.0f + cosf(time * 4.5f) * 1.5f), 3.5f, IM_COL32(255, 255, 255, 255), s1Alpha);
+    RenderSparkleStar(dl, ImVec2(baseTip.x - 8.0f, baseTip.y - 12.0f + sinf(time * 3.0f) * 1.5f), 3.0f, IM_COL32(56, 189, 248, 255), s1Alpha);
+    RenderSparkleStar(dl, ImVec2(baseTip.x + 8.0f, baseTip.y - 13.0f + cosf(time * 3.5f) * 1.5f), 2.5f, IM_COL32(251, 191, 36, 255), s2Alpha);
+    RenderSparkleStar(dl, ImVec2(baseTip.x - 9.0f, baseTip.y - 5.0f + sinf(time * 4.0f) * 1.0f), 2.0f, IM_COL32(244, 114, 182, 255), s3Alpha);
+    RenderSparkleStar(dl, ImVec2(baseTip.x + 9.0f, baseTip.y - 6.0f + cosf(time * 4.5f) * 1.0f), 2.0f, IM_COL32(255, 255, 255, 255), s1Alpha);
 
     // 2. Metallic Spiral Drill Bit pointing directly at tipPos
     const ImVec2 bitTip(baseTip.x, baseTip.y + 1.0f);
-    const ImVec2 bitL(baseTip.x - 5.5f, baseTip.y - 11.0f);
-    const ImVec2 bitR(baseTip.x + 5.5f, baseTip.y - 11.0f);
+    const ImVec2 bitL(baseTip.x - 3.2f, baseTip.y - 6.0f);
+    const ImVec2 bitR(baseTip.x + 3.2f, baseTip.y - 6.0f);
 
     // Drill cone fill & border
     dl->AddTriangleFilled(bitTip, bitL, bitR, IM_COL32(226, 232, 240, 255));
-    dl->AddTriangle(bitTip, bitL, bitR, IM_COL32(51, 65, 85, 255), 1.2f);
+    dl->AddTriangle(bitTip, bitL, bitR, IM_COL32(51, 65, 85, 255), 1.0f);
 
-    // Spiral groove lines across the drill bit
-    const float spiralPhase = fmodf(time * 12.0f, 1.0f);
-    for (int i = 0; i < 3; ++i)
-    {
-        const float tY = (static_cast<float>(i) + spiralPhase) / 3.0f;
-        if (tY >= 0.15f && tY <= 0.90f)
-        {
-            const float y = baseTip.y - tY * 10.0f;
-            const float w = (1.0f - tY) * 4.5f + 1.0f;
-            dl->AddLine(
-                ImVec2(baseTip.x - w, y),
-                ImVec2(baseTip.x + w, y - 1.5f),
-                IM_COL32(71, 85, 105, 255),
-                1.2f);
-        }
-    }
-
-    // 3. Drill Motor / Head Unit (Cute golden-tan unit with grips)
-    const ImVec2 unitP0(baseTip.x - 7.5f, baseTip.y - 20.0f);
-    const ImVec2 unitP1(baseTip.x + 7.5f, baseTip.y - 11.0f);
+    // 3. Drill Motor / Head Unit
+    const ImVec2 unitP0(baseTip.x - 4.5f, baseTip.y - 11.0f);
+    const ImVec2 unitP1(baseTip.x + 4.5f, baseTip.y - 6.0f);
 
     dl->AddRectFilled(
         ImVec2(unitP0.x, unitP0.y + 1.0f),
         ImVec2(unitP1.x, unitP1.y + 1.0f),
         IM_COL32(0, 0, 0, 50),
-        4.0f);
-    dl->AddRectFilled(unitP0, unitP1, IM_COL32(254, 240, 138, 255), 4.0f);
-    dl->AddRect(unitP0, unitP1, IM_COL32(161, 98, 7, 255), 4.0f, 0, 1.2f);
+        2.5f);
+    dl->AddRectFilled(unitP0, unitP1, IM_COL32(254, 240, 138, 255), 2.5f);
+    dl->AddRect(unitP0, unitP1, IM_COL32(161, 98, 7, 255), 2.5f, 0, 1.0f);
 
-    // Drill cute side handles
-    dl->AddCircleFilled(ImVec2(unitP0.x - 1.5f, baseTip.y - 15.5f), 2.5f, IM_COL32(180, 83, 9, 255));
-    dl->AddCircleFilled(ImVec2(unitP1.x + 1.5f, baseTip.y - 15.5f), 2.5f, IM_COL32(180, 83, 9, 255));
-
-    // 4. Mascot Character (Blonde hair with animal ears holding the drill)
-    const ImVec2 headCenter(baseTip.x, baseTip.y - 26.0f);
+    // 4. Mascot Character Head
+    const ImVec2 headCenter(baseTip.x, baseTip.y - 15.0f);
 
     // Animal ears (cat/bunny ears)
     dl->AddTriangleFilled(
-        ImVec2(headCenter.x - 7.0f, headCenter.y - 4.0f),
-        ImVec2(headCenter.x - 5.0f, headCenter.y - 12.0f),
-        ImVec2(headCenter.x - 1.5f, headCenter.y - 6.0f),
+        ImVec2(headCenter.x - 4.5f, headCenter.y - 2.5f),
+        ImVec2(headCenter.x - 3.2f, headCenter.y - 7.5f),
+        ImVec2(headCenter.x - 1.0f, headCenter.y - 4.0f),
         IM_COL32(146, 64, 14, 255));
     dl->AddTriangleFilled(
-        ImVec2(headCenter.x + 1.5f, headCenter.y - 6.0f),
-        ImVec2(headCenter.x + 5.0f, headCenter.y - 12.0f),
-        ImVec2(headCenter.x + 7.0f, headCenter.y - 4.0f),
+        ImVec2(headCenter.x + 1.0f, headCenter.y - 4.0f),
+        ImVec2(headCenter.x + 3.2f, headCenter.y - 7.5f),
+        ImVec2(headCenter.x + 4.5f, headCenter.y - 2.5f),
         IM_COL32(146, 64, 14, 255));
     dl->AddTriangleFilled(
-        ImVec2(headCenter.x - 5.5f, headCenter.y - 5.0f),
-        ImVec2(headCenter.x - 5.0f, headCenter.y - 10.0f),
-        ImVec2(headCenter.x - 2.5f, headCenter.y - 6.0f),
+        ImVec2(headCenter.x - 3.5f, headCenter.y - 3.5f),
+        ImVec2(headCenter.x - 3.0f, headCenter.y - 6.0f),
+        ImVec2(headCenter.x - 1.8f, headCenter.y - 4.0f),
         IM_COL32(244, 114, 182, 255));
     dl->AddTriangleFilled(
-        ImVec2(headCenter.x + 2.5f, headCenter.y - 6.0f),
-        ImVec2(headCenter.x + 5.0f, headCenter.y - 10.0f),
-        ImVec2(headCenter.x + 5.5f, headCenter.y - 5.0f),
+        ImVec2(headCenter.x + 1.8f, headCenter.y - 4.0f),
+        ImVec2(headCenter.x + 3.0f, headCenter.y - 6.0f),
+        ImVec2(headCenter.x + 3.5f, headCenter.y - 3.5f),
         IM_COL32(244, 114, 182, 255));
 
     // Blonde Hair Back & Face
-    dl->AddCircleFilled(headCenter, 6.5f, IM_COL32(253, 224, 71, 255)); // Bright yellow hair
-    dl->AddCircleFilled(ImVec2(headCenter.x, headCenter.y + 1.0f), 5.0f, IM_COL32(254, 226, 226, 255)); // Skin tone
-    dl->AddCircle(headCenter, 6.5f, IM_COL32(180, 83, 9, 255), 12, 1.0f);
+    dl->AddCircleFilled(headCenter, 4.2f, IM_COL32(253, 224, 71, 255)); // Bright yellow hair
+    dl->AddCircleFilled(ImVec2(headCenter.x, headCenter.y + 0.5f), 3.2f, IM_COL32(254, 226, 226, 255)); // Skin tone
+    dl->AddCircle(headCenter, 4.2f, IM_COL32(180, 83, 9, 255), 12, 1.0f);
 
-    // Front Hair Bangs
-    dl->AddTriangleFilled(
-        ImVec2(headCenter.x - 5.0f, headCenter.y - 3.0f),
-        ImVec2(headCenter.x - 2.0f, headCenter.y - 1.0f),
-        ImVec2(headCenter.x - 1.0f, headCenter.y - 5.0f),
-        IM_COL32(253, 224, 71, 255));
-    dl->AddTriangleFilled(
-        ImVec2(headCenter.x + 1.0f, headCenter.y - 5.0f),
-        ImVec2(headCenter.x + 2.0f, headCenter.y - 1.0f),
-        ImVec2(headCenter.x + 5.0f, headCenter.y - 3.0f),
-        IM_COL32(253, 224, 71, 255));
-
-    // Cute Anime Eyes & Blush
-    dl->AddCircleFilled(ImVec2(headCenter.x - 2.2f, headCenter.y + 0.5f), 1.0f, IM_COL32(69, 26, 3, 255));
-    dl->AddCircleFilled(ImVec2(headCenter.x + 2.2f, headCenter.y + 0.5f), 1.0f, IM_COL32(69, 26, 3, 255));
-    dl->AddCircleFilled(ImVec2(headCenter.x - 3.5f, headCenter.y + 2.2f), 1.2f, IM_COL32(244, 114, 182, 180)); // Left blush
-    dl->AddCircleFilled(ImVec2(headCenter.x + 3.5f, headCenter.y + 2.2f), 1.2f, IM_COL32(244, 114, 182, 180)); // Right blush
-    // Cute smile
-    dl->AddLine(ImVec2(headCenter.x - 1.0f, headCenter.y + 3.0f), ImVec2(headCenter.x + 1.0f, headCenter.y + 3.0f), IM_COL32(180, 83, 9, 255), 1.0f);
+    // Eyes & Blush
+    dl->AddCircleFilled(ImVec2(headCenter.x - 1.4f, headCenter.y + 0.2f), 0.7f, IM_COL32(69, 26, 3, 255));
+    dl->AddCircleFilled(ImVec2(headCenter.x + 1.4f, headCenter.y + 0.2f), 0.7f, IM_COL32(69, 26, 3, 255));
+    dl->AddCircleFilled(ImVec2(headCenter.x - 2.2f, headCenter.y + 1.4f), 0.8f, IM_COL32(244, 114, 182, 180));
+    dl->AddCircleFilled(ImVec2(headCenter.x + 2.2f, headCenter.y + 1.4f), 0.8f, IM_COL32(244, 114, 182, 180));
 }
 
 void LauncherView::RenderTricksterProgressBar(
@@ -854,28 +857,28 @@ void LauncherView::RenderTricksterProgressBar(
         0,
         1.0f);
 
-    // 6. Spinning Gears at Origin (Left side)
+    // 6. Spinning Gears at Origin (Left side, tucked neatly on the outer track)
     if (showGears)
     {
         const bool isBusy = (f > 0.001f && f < 0.999f);
         const float gearSpeed = isBusy ? 2.5f : 0.6f;
 
-        // Upper Orange Gear (overlapping top-left)
+        // Upper Orange Gear (nestled on left track border)
         RenderGear(
             dl,
-            ImVec2(p0.x + 2.0f, p0.y + 1.0f),
-            8.5f,
+            ImVec2(p0.x - 3.0f, p0.y + size.y * 0.5f - 4.0f),
+            6.5f,
             7,
             IM_COL32(249, 115, 22, 255), // #f97316 Orange
             IM_COL32(194, 65, 12, 255),  // #c2410c Dark orange border
             IM_COL32(255, 237, 213, 255),// #ffedd5 Axle center
             t * gearSpeed);
 
-        // Lower Lime Green Gear (overlapping bottom-left)
+        // Lower Lime Green Gear (nestled on bottom-left track border)
         RenderGear(
             dl,
-            ImVec2(p0.x - 4.0f, p0.y + size.y - 1.0f),
-            7.5f,
+            ImVec2(p0.x - 7.0f, p0.y + size.y * 0.5f + 4.0f),
+            5.5f,
             6,
             IM_COL32(132, 204, 22, 255), // #84cc16 Lime
             IM_COL32(77, 124, 15, 255),  // #4d7c0f Dark lime border
@@ -884,11 +887,11 @@ void LauncherView::RenderTricksterProgressBar(
     }
 
     // 7. Mascot Drill Indicator at the Leading Edge (barP1.x)
-    if (showDrill && barW >= 2.0f)
+    const bool isDownloading = (f > 0.001f && f < 0.999f);
+    if (showDrill && barW >= 2.0f && isDownloading)
     {
-        const bool isDownloading = (f > 0.001f && f < 0.999f);
-        const float jitterY = isDownloading ? (sinf(t * 35.0f) * 0.7f) : 0.0f;
-        const float jitterX = isDownloading ? (cosf(t * 28.0f) * 0.35f) : 0.0f;
+        const float jitterY = sinf(t * 35.0f) * 0.5f;
+        const float jitterX = cosf(t * 28.0f) * 0.25f;
         const ImVec2 tipPos(barP0.x + barW + jitterX, p0.y + jitterY);
 
         // Sparkles floating around
@@ -896,15 +899,15 @@ void LauncherView::RenderTricksterProgressBar(
         const float s2Alpha = cosf(t * 5.0f + 1.2f) * 0.35f + 0.65f;
         const float s3Alpha = sinf(t * 7.0f + 2.5f) * 0.35f + 0.65f;
 
-        RenderSparkleStar(dl, ImVec2(tipPos.x - 14.0f, tipPos.y - 22.0f + sinf(t * 3.0f) * 2.0f), 4.5f, IM_COL32(56, 189, 248, 255), s1Alpha);
-        RenderSparkleStar(dl, ImVec2(tipPos.x + 14.0f, tipPos.y - 24.0f + cosf(t * 3.5f) * 2.0f), 4.0f, IM_COL32(251, 191, 36, 255), s2Alpha);
-        RenderSparkleStar(dl, ImVec2(tipPos.x - 16.0f, tipPos.y - 10.0f + sinf(t * 4.0f) * 1.5f), 3.5f, IM_COL32(244, 114, 182, 255), s3Alpha);
-        RenderSparkleStar(dl, ImVec2(tipPos.x + 16.0f, tipPos.y - 12.0f + cosf(t * 4.5f) * 1.5f), 3.5f, IM_COL32(255, 255, 255, 255), s1Alpha);
+        RenderSparkleStar(dl, ImVec2(tipPos.x - 8.0f, tipPos.y - 12.0f + sinf(t * 3.0f) * 1.5f), 3.0f, IM_COL32(56, 189, 248, 255), s1Alpha);
+        RenderSparkleStar(dl, ImVec2(tipPos.x + 8.0f, tipPos.y - 13.0f + cosf(t * 3.5f) * 1.5f), 2.5f, IM_COL32(251, 191, 36, 255), s2Alpha);
+        RenderSparkleStar(dl, ImVec2(tipPos.x - 9.0f, tipPos.y - 5.0f + sinf(t * 4.0f) * 1.0f), 2.0f, IM_COL32(244, 114, 182, 255), s3Alpha);
+        RenderSparkleStar(dl, ImVec2(tipPos.x + 9.0f, tipPos.y - 6.0f + cosf(t * 4.5f) * 1.0f), 2.0f, IM_COL32(255, 255, 255, 255), s1Alpha);
 
         if (drillTexture_ && drillFrameCount_ > 0 && drillTexW_ > 0 && drillTexH_ > 0)
         {
             // Frame calculation: dynamically loop through drillFrameCount_ frames (~40 FPS downloading, ~20 FPS idle)
-            const int frameIdx = static_cast<int>(fmodf(t * (isDownloading ? 40.0f : 20.0f), static_cast<float>(drillFrameCount_)));
+            const int frameIdx = static_cast<int>(fmodf(t * 40.0f, static_cast<float>(drillFrameCount_)));
             const float cellW = drillCellW_ > 0.0f ? drillCellW_ : 49.0f;
             const float cellH = drillCellH_ > 0.0f ? drillCellH_ : 64.0f;
 
@@ -913,13 +916,14 @@ void LauncherView::RenderTricksterProgressBar(
             const float u1 = ((frameIdx + 1) * cellW) / static_cast<float>(drillTexW_);
             const float v1 = cellH / static_cast<float>(drillTexH_);
 
-            // Scaled render size (target ~44px height so all character classes look proportionate)
-            const float scale = 44.0f / cellH;
+            // Compact proportionate size ~20px so it sits neatly above the total progress bar
+            const float targetH = 20.0f;
+            const float scale = targetH / cellH;
             const float drawW = cellW * scale;
             const float drawH = cellH * scale;
 
-            const ImVec2 spriteMin(tipPos.x - drawW * 0.5f, tipPos.y - drawH + 3.0f);
-            const ImVec2 spriteMax(tipPos.x + drawW * 0.5f, tipPos.y + 3.0f);
+            const ImVec2 spriteMin(tipPos.x - drawW * 0.5f, tipPos.y - drawH + 2.0f);
+            const ImVec2 spriteMax(tipPos.x + drawW * 0.5f, tipPos.y + 2.0f);
 
             dl->AddImage(
                 reinterpret_cast<ImTextureID>(drillTexture_),
@@ -1058,6 +1062,7 @@ void LauncherView::RenderLoginForm(
         {
             showLoginForm_ = false;
             authErrorText_.clear();
+            SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
         }
     }
     if (fontBold_) ImGui::PopFont();
@@ -1079,9 +1084,14 @@ void LauncherView::RenderLoginForm(
     const bool shouldSubmit = connectClicked || enterPass || (enterAccount && passwordBuffer_[0] != '\0');
     if (!state.isAuthenticating && shouldSubmit)
     {
-        if (events.onConnectClicked)
+        if (strchr(accountBuffer_, ',') != nullptr || strchr(passwordBuffer_, ',') != nullptr)
+        {
+            authErrorText_ = "Credentials cannot contain commas (,).";
+        }
+        else if (events.onConnectClicked)
         {
             events.onConnectClicked(accountBuffer_, passwordBuffer_, rememberAccount_);
+            SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
         }
     }
 }
@@ -1177,7 +1187,7 @@ void LauncherView::Render(
         }
 
         // Server Status Tag Pill (Anchored to the left of window controls)
-        const char* statusText = "Unknown";
+        std::string statusText = lang::GetString("status_unknown");
         ImU32 bgCol = IM_COL32(241, 245, 249, 240);
         ImU32 borderCol = IM_COL32(203, 213, 225, 220);
         ImU32 textCol = IM_COL32(100, 116, 139, 255);
@@ -1185,7 +1195,7 @@ void LauncherView::Render(
 
         if (state.serverStatus == ServerStatus::Online)
         {
-            statusText = "Server Online";
+            statusText = lang::GetString("status_online");
             bgCol = IM_COL32(238, 242, 255, 240);
             borderCol = IM_COL32(165, 180, 252, 220);
             textCol = IM_COL32(29, 78, 216, 255);
@@ -1193,7 +1203,7 @@ void LauncherView::Render(
         }
         else if (state.serverStatus == ServerStatus::Maintenance)
         {
-            statusText = "Maintenance";
+            statusText = lang::GetString("status_maintenance");
             bgCol = IM_COL32(254, 226, 226, 240);
             borderCol = IM_COL32(248, 113, 113, 220);
             textCol = IM_COL32(220, 38, 38, 255);
@@ -1201,7 +1211,7 @@ void LauncherView::Render(
         }
 
         if (fontSmall_) ImGui::PushFont(fontSmall_);
-        const ImVec2 textDim = ImGui::CalcTextSize(statusText);
+        const ImVec2 textDim = ImGui::CalcTextSize(statusText.c_str());
         const float pillWidth = textDim.x + 28.0f;
         const float pillY0 = 6.0f;
         const float pillY1 = 28.0f;
@@ -1209,6 +1219,80 @@ void LauncherView::Render(
 
         // Position anchored to the left of the minimize button (winSize.x - 64)
         const float pillX = (winSize.x - 64.0f) - 10.0f - pillWidth;
+
+        // ── Language Toggle Segmented Pill (TH | EN) ──
+        const float langW = 76.0f;
+        const float langH = 22.0f;
+        const float langX = pillX - langW - 10.0f;
+        const bool isThai = lang::IsThai();
+
+        // Capsule background & border
+        dl->AddRectFilled(
+            ImVec2(langX, pillY0),
+            ImVec2(langX + langW, pillY1),
+            IM_COL32(241, 245, 249, 240),
+            11.0f);
+        dl->AddRect(
+            ImVec2(langX, pillY0),
+            ImVec2(langX + langW, pillY1),
+            IM_COL32(203, 213, 225, 220),
+            11.0f,
+            0,
+            1.0f);
+
+        const float halfW = langW * 0.5f;
+
+        // Active indicator pill
+        if (isThai)
+        {
+            dl->AddRectFilled(
+                ImVec2(langX + 2.0f, pillY0 + 2.0f),
+                ImVec2(langX + halfW - 1.0f, pillY1 - 2.0f),
+                IM_COL32(37, 99, 235, 255),
+                9.0f);
+        }
+        else
+        {
+            dl->AddRectFilled(
+                ImVec2(langX + halfW + 1.0f, pillY0 + 2.0f),
+                ImVec2(langX + langW - 2.0f, pillY1 - 2.0f),
+                IM_COL32(37, 99, 235, 255),
+                9.0f);
+        }
+
+        const ImVec2 thDim = ImGui::CalcTextSize("TH");
+        const ImVec2 enDim = ImGui::CalcTextSize("EN");
+
+        const ImU32 thTextCol = isThai ? IM_COL32(255, 255, 255, 255) : IM_COL32(100, 116, 139, 255);
+        const ImU32 enTextCol = !isThai ? IM_COL32(255, 255, 255, 255) : IM_COL32(100, 116, 139, 255);
+
+        dl->AddText(
+            ImVec2(langX + (halfW - thDim.x) * 0.5f, pillY0 + (langH - thDim.y) * 0.5f),
+            thTextCol,
+            "TH");
+        dl->AddText(
+            ImVec2(langX + halfW + (halfW - enDim.x) * 0.5f, pillY0 + (langH - enDim.y) * 0.5f),
+            enTextCol,
+            "EN");
+
+        // Invisible buttons for interaction
+        ImGui::SetCursorPos(ImVec2(langX, pillY0));
+        if (ImGui::InvisibleButton("##title_lang_th", ImVec2(halfW, langH)))
+        {
+            if (!isThai)
+                lang::SetLanguage("th");
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(isThai ? "ภาษาไทย (เปิดใช้งานอยู่)" : "เปลี่ยนเป็นภาษาไทย (Thai)");
+
+        ImGui::SetCursorPos(ImVec2(langX + halfW, pillY0));
+        if (ImGui::InvisibleButton("##title_lang_en", ImVec2(halfW, langH)))
+        {
+            if (isThai)
+                lang::SetLanguage("en");
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(!isThai ? "English (Active)" : "Switch to English");
 
         // Pill background & border
         dl->AddRectFilled(
@@ -1238,7 +1322,7 @@ void LauncherView::Render(
         dl->AddText(
             ImVec2(pillX + 18.0f, textY),
             textCol,
-            statusText);
+            statusText.c_str());
         if (fontSmall_) ImGui::PopFont();
 
         // Minimize Button ("-")
@@ -1732,10 +1816,14 @@ void LauncherView::LoadHeroTexture(IDirect3DDevice9* device, const std::wstring&
     if (!exeDir.empty())
         heroExeDir_ = exeDir;
 
+    if (heroLoaderThread_.joinable())
+        heroLoaderThread_.join();
+
+    abortTextureLoading_.store(false, std::memory_order_release);
     heroLoading_.store(true, std::memory_order_release);
 
     std::wstring searchDir = heroExeDir_;
-    std::thread([this, searchDir]()
+    heroLoaderThread_ = std::thread([this, searchDir]()
     {
         std::vector<std::filesystem::path> candidatePaths;
         if (!searchDir.empty())
@@ -1770,6 +1858,9 @@ void LauncherView::LoadHeroTexture(IDirect3DDevice9* device, const std::wstring&
 
         for (const auto& p : candidatePaths)
         {
+            if (abortTextureLoading_.load(std::memory_order_relaxed))
+                break;
+
             if (!std::filesystem::exists(p))
                 continue;
 
@@ -1784,6 +1875,13 @@ void LauncherView::LoadHeroTexture(IDirect3DDevice9* device, const std::wstring&
                     break;
                 }
             }
+        }
+
+        if (abortTextureLoading_.load(std::memory_order_relaxed))
+        {
+            if (data) stbi_image_free(data);
+            heroLoading_.store(false, std::memory_order_release);
+            return;
         }
 
         if (data && width > 0 && height > 0)
@@ -1807,11 +1905,13 @@ void LauncherView::LoadHeroTexture(IDirect3DDevice9* device, const std::wstring&
         }
 
         heroLoading_.store(false, std::memory_order_release);
-    }).detach();
+    });
 }
 
 void LauncherView::UnloadHeroTexture() noexcept
 {
+    if (heroLoaderThread_.joinable())
+        heroLoaderThread_.join();
     std::lock_guard<std::mutex> lock(heroMutex_);
     pendingHero_.reset();
     if (heroTexture_)
@@ -1829,12 +1929,16 @@ void LauncherView::LoadDrillTexture(IDirect3DDevice9* device, const std::wstring
     if (drillTexture_ || drillLoading_.load(std::memory_order_relaxed))
         return;
 
+    if (drillLoaderThread_.joinable())
+        drillLoaderThread_.join();
+
+    abortTextureLoading_.store(false, std::memory_order_release);
     drillLoading_.store(true, std::memory_order_release);
 
     std::wstring searchDir = exeDir;
     std::wstring chosenDir = selectedDrillDir_;
 
-    std::thread([this, searchDir, chosenDir]()
+    drillLoaderThread_ = std::thread([this, searchDir, chosenDir]()
     {
         std::vector<std::filesystem::path> rootCandidates;
         if (!searchDir.empty())
@@ -2031,11 +2135,13 @@ void LauncherView::LoadDrillTexture(IDirect3DDevice9* device, const std::wstring
         }
 
         drillLoading_.store(false, std::memory_order_release);
-    }).detach();
+    });
 }
 
 void LauncherView::UnloadDrillTexture() noexcept
 {
+    if (drillLoaderThread_.joinable())
+        drillLoaderThread_.join();
     std::lock_guard<std::mutex> lock(drillMutex_);
     pendingDrill_.reset();
     if (drillTexture_)

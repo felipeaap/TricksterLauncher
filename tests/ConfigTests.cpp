@@ -144,11 +144,30 @@ void RunConfigTests()
         lang::Load(tmpDir.wstring(), "en-us");
         assert(lang::GetString("launcher_game_start") == "GAME START");
 
+        // Test Thai language switching and region synchronization
+        lang::SetLanguage("th", tmpDir.wstring());
+        assert(lang::IsThai() == true);
+        assert(config::Region == "thailand");
+        assert(lang::GetString("launcher_game_start") == "เริ่มเกม");
+        assert(lang::GetString("launcher_options") == "ตั้งค่า");
+        assert(lang::GetString("launcher_exit") == "ออก");
+
+        // Test English language switching and region synchronization
+        lang::SetLanguage("en", tmpDir.wstring());
+        assert(lang::IsThai() == false);
+        assert(config::Region == "english");
+        assert(lang::GetString("launcher_game_start") == "GAME START");
+        assert(lang::GetString("launcher_options") == "OPTION");
+        assert(lang::GetString("launcher_exit") == "EXIT");
+
         std::filesystem::remove_all(tmpDir);
     }
 
-    // ── Test 8: GameSettings Registry Read/Write (HKCU\SOFTWARE\Ntreev\Trickster_NT\Setup) ─
+    // ── Test 8: GameSettings Read/Write (In-Memory Mock Mode - No Registry Writes) ─
     {
+        GameSettings::EnableMockMode(true);
+        assert(GameSettings::IsMockModeEnabled() == true);
+
         GameConfig customCfg;
         customCfg.widthPixel = 1280;
         customCfg.heightPixel = 720;
@@ -192,7 +211,17 @@ void RunConfigTests()
         assert(defaults.sample2D == 8);
         assert(defaults.sample3D == 8);
         assert(defaults.streamSample == 2);
+
+        // Verify resolution helpers
+        const auto& resList = GameSettings::GetSupportedResolutions();
+        assert(!resList.empty());
+        const auto sug = GameSettings::GetSuggestedResolution();
+        assert(sug.width > 0 && sug.height > 0);
+
+        // Reset mock mode
+        GameSettings::EnableMockMode(false);
+        assert(GameSettings::IsMockModeEnabled() == false);
     }
 
-    std::cout << "[PASS] Config, Language (i18n), and GameSettings registry tests passed!" << std::endl;
+    std::cout << "[PASS] Config, Language (i18n), and GameSettings tests passed!" << std::endl;
 }
