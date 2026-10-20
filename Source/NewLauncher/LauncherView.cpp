@@ -39,6 +39,10 @@ void LauncherView::Initialize() noexcept
     ImGuiStyle& style = ImGui::GetStyle();
     style.Colors[ImGuiCol_Text] = ImVec4(0.06f, 0.09f, 0.16f, 1.0f);
     style.Colors[ImGuiCol_WindowBg] = ImVec4(0.92f, 0.96f, 0.99f, 1.0f);
+    style.Colors[ImGuiCol_PopupBg] = ImVec4(1.0f, 1.0f, 1.0f, 0.98f);
+    style.Colors[ImGuiCol_Border] = ImVec4(0.80f, 0.85f, 0.92f, 0.90f);
+    style.PopupRounding = 6.0f;
+    style.PopupBorderSize = 1.0f;
     style.WindowRounding = 12.0f;
     style.WindowBorderSize = 0.0f;
     style.WindowPadding = ImVec2(0, 0);
@@ -1283,7 +1287,11 @@ void LauncherView::Render(
                 lang::SetLanguage("th");
         }
         if (ImGui::IsItemHovered())
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
             ImGui::SetTooltip(isThai ? "ภาษาไทย (เปิดใช้งานอยู่)" : "เปลี่ยนเป็นภาษาไทย (Thai)");
+            ImGui::PopStyleVar();
+        }
 
         ImGui::SetCursorPos(ImVec2(langX + halfW, pillY0));
         if (ImGui::InvisibleButton("##title_lang_en", ImVec2(halfW, langH)))
@@ -1292,7 +1300,11 @@ void LauncherView::Render(
                 lang::SetLanguage("en");
         }
         if (ImGui::IsItemHovered())
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
             ImGui::SetTooltip(!isThai ? "English (Active)" : "Switch to English");
+            ImGui::PopStyleVar();
+        }
 
         // Pill background & border
         dl->AddRectFilled(

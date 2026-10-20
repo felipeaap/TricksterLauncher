@@ -494,7 +494,9 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
             }
             if (ImGui::IsItemHovered())
             {
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
                 ImGui::SetTooltip("%s: %s", lang::GetString("settings_suggested_btn").c_str(), suggestedRes.label.c_str());
+                ImGui::PopStyleVar();
             }
             if (fontSmall) ImGui::PopFont();
             curY += 26.0f;

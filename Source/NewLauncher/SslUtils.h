@@ -8,6 +8,8 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
+#include <openssl/x509_vfy.h>
+#include <openssl/err.h>
 
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "httplib.h"
@@ -20,16 +22,12 @@
 namespace ssl_utils
 {
 
-inline X509_STORE* GetWindowsSystemCertStore() noexcept
+inline const std::vector<std::string>& GetWindowsCertDers() noexcept
 {
-    static std::once_flag initFlag;
-    static X509_STORE* s_store = nullptr;
-
-    std::call_once(initFlag, []()
+    static std::vector<std::string> s_ders;
+    static std::once_flag s_flag;
+    std::call_once(s_flag, []()
     {
-        s_store = X509_STORE_new();
-        if (!s_store) return;
-
         const LPCWSTR storeNames[] = { L"ROOT", L"CA" };
         for (const auto storeName : storeNames)
         {
@@ -39,35 +37,47 @@ inline X509_STORE* GetWindowsSystemCertStore() noexcept
             PCCERT_CONTEXT pContext = nullptr;
             while ((pContext = CertEnumCertificatesInStore(hStore, pContext)) != nullptr)
             {
-                const unsigned char* pData = pContext->pbCertEncoded;
-                X509* cert = d2i_X509(nullptr, &pData, pContext->cbCertEncoded);
-                if (cert)
+                if (pContext->pbCertEncoded && pContext->cbCertEncoded > 0)
                 {
-                    X509_STORE_add_cert(s_store, cert);
-                    X509_free(cert);
+                    s_ders.emplace_back(
+                        reinterpret_cast<const char*>(pContext->pbCertEncoded),
+                        pContext->cbCertEncoded);
                 }
             }
             CertCloseStore(hStore, 0);
         }
     });
+    return s_ders;
+}
 
-    return s_store;
+inline X509_STORE* CreateFreshSystemStore() noexcept
+{
+    X509_STORE* store = X509_STORE_new();
+    if (!store) return nullptr;
+
+    const auto& ders = GetWindowsCertDers();
+    for (const auto& der : ders)
+    {
+        const unsigned char* pData = reinterpret_cast<const unsigned char*>(der.data());
+        X509* cert = d2i_X509(nullptr, &pData, static_cast<long>(der.size()));
+        if (cert)
+        {
+            X509_STORE_add_cert(store, cert);
+            X509_free(cert);
+        }
+    }
+    ERR_clear_error();
+    return store;
 }
 
 inline void ConfigureSslClient(httplib::SSLClient& client,
                                const std::vector<std::string>& pinnedHashes = config::PinnedCertificateHashes) noexcept
 {
-    client.enable_server_certificate_verification(true);
-    client.enable_server_hostname_verification(true);
-
-    X509_STORE* rootStore = GetWindowsSystemCertStore();
-    if (rootStore)
-    {
-        client.set_ca_cert_store(rootStore);
-    }
-
     if (!pinnedHashes.empty())
     {
+        client.enable_server_certificate_verification(false);
+        client.enable_server_hostname_verification(false);
+
         client.set_server_certificate_verifier(
             [pinnedHashes](SSL* ssl) -> httplib::SSLVerifierResponse
             {
@@ -105,6 +115,17 @@ inline void ConfigureSslClient(httplib::SSLClient& client,
                 Logger::LogError(std::string("SSL Verification: Certificate pin mismatch! Seen: ") + hex);
                 return httplib::SSLVerifierResponse::CertificateRejected;
             });
+    }
+    else
+    {
+        client.enable_server_certificate_verification(true);
+        client.enable_server_hostname_verification(true);
+
+        X509_STORE* freshStore = CreateFreshSystemStore();
+        if (freshStore)
+        {
+            client.set_ca_cert_store(freshStore);
+        }
     }
 }
 
