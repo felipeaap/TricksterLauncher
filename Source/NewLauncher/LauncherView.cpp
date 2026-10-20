@@ -49,64 +49,103 @@ void LauncherView::Initialize() noexcept
 
     char windowsDir[MAX_PATH]{};
     GetWindowsDirectoryA(windowsDir, MAX_PATH);
-    std::string fontBoldPath = std::string(windowsDir) + "\\Fonts\\segoeuib.ttf";
-    std::string fontRegPath = std::string(windowsDir) + "\\Fonts\\segoeui.ttf";
+    const std::string winDir = windowsDir;
 
-    std::string thaiFontPath = std::string(windowsDir) + "\\Fonts\\LeelawUI.ttf";
-    std::string thaiFontBoldPath = std::string(windowsDir) + "\\Fonts\\LeelawUIb.ttf";
-    {
+    auto FindFirstExisting = [](const std::initializer_list<std::string>& paths) -> std::string {
         std::error_code ec;
-        if (!std::filesystem::exists(thaiFontPath, ec))
-        {
-            thaiFontPath = std::string(windowsDir) + "\\Fonts\\tahoma.ttf";
-            thaiFontBoldPath = std::string(windowsDir) + "\\Fonts\\tahomabd.ttf";
+        for (const auto& p : paths) {
+            if (!p.empty() && std::filesystem::exists(p, ec))
+                return p;
         }
-    }
+        return "";
+    };
+
+    const std::string fontRegPath = FindFirstExisting({
+        winDir + "\\Fonts\\segoeui.ttf",
+        winDir + "\\Fonts\\arial.ttf",
+        winDir + "\\Fonts\\tahoma.ttf"
+    });
+
+    const std::string fontBoldPath = FindFirstExisting({
+        winDir + "\\Fonts\\segoeuib.ttf",
+        winDir + "\\Fonts\\arialbd.ttf",
+        winDir + "\\Fonts\\tahomabd.ttf",
+        fontRegPath
+    });
+
+    const std::string thaiFontRegPath = FindFirstExisting({
+        winDir + "\\Fonts\\LeelawUI.ttf",
+        winDir + "\\Fonts\\leelawad.ttf",
+        winDir + "\\Fonts\\tahoma.ttf",
+        winDir + "\\Fonts\\arial.ttf"
+    });
+
+    const std::string thaiFontBoldPath = FindFirstExisting({
+        winDir + "\\Fonts\\LeelaUIb.ttf",
+        winDir + "\\Fonts\\LeelawUIb.ttf",
+        winDir + "\\Fonts\\leelawdb.ttf",
+        winDir + "\\Fonts\\tahomabd.ttf",
+        winDir + "\\Fonts\\arialbd.ttf",
+        thaiFontRegPath
+    });
+
+    const std::string tahomaRegPath = winDir + "\\Fonts\\tahoma.ttf";
+    const std::string tahomaBoldPath = winDir + "\\Fonts\\tahomabd.ttf";
 
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
-    static const ImWchar thaiGlyphRanges[] = {
-        0x0E00, 0x0E7F, // Thai unicode block
-        0
-    };
+
     const float smallFontSize = 13.0f;
     const float baseFontSize = 14.5f;
     const float boldFontSize = 16.5f;
     const float largeFontSize = 19.0f;
 
-    auto LoadFont = [&](const char* latinPath, const char* thaiPath, float size) -> ImFont*
+    auto LoadFont = [&](const std::string& latinPath, const std::string& thaiPath, const std::string& fallbackThaiPath, float size) -> ImFont*
     {
+        if (latinPath.empty())
+            return nullptr;
+
         ImFontConfig fontCfg;
         fontCfg.MergeMode = false;
-        ImFont* f = io.Fonts->AddFontFromFileTTF(latinPath, size, &fontCfg, io.Fonts->GetGlyphRangesDefault());
+        ImFont* f = io.Fonts->AddFontFromFileTTF(latinPath.c_str(), size, &fontCfg, io.Fonts->GetGlyphRangesDefault());
         if (!f)
             return nullptr;
 
         std::error_code ec;
-        if (thaiPath && std::filesystem::exists(thaiPath, ec))
+        if (!thaiPath.empty() && std::filesystem::exists(thaiPath, ec))
         {
             ImFontConfig thaiCfg;
             thaiCfg.MergeMode = true;
-            io.Fonts->AddFontFromFileTTF(thaiPath, size, &thaiCfg, thaiGlyphRanges);
+            io.Fonts->AddFontFromFileTTF(thaiPath.c_str(), size, &thaiCfg, io.Fonts->GetGlyphRangesThai());
+            Logger::Log("Loaded and merged Thai font: " + thaiPath + " (" + std::to_string(static_cast<int>(size)) + "px)");
         }
+
+        if (!fallbackThaiPath.empty() && fallbackThaiPath != thaiPath && std::filesystem::exists(fallbackThaiPath, ec))
+        {
+            ImFontConfig fallbackCfg;
+            fallbackCfg.MergeMode = true;
+            io.Fonts->AddFontFromFileTTF(fallbackThaiPath.c_str(), size, &fallbackCfg, io.Fonts->GetGlyphRangesThai());
+            Logger::Log("Merged fallback Thai font: " + fallbackThaiPath + " (" + std::to_string(static_cast<int>(size)) + "px)");
+        }
+
         return f;
     };
 
-    fontSmall_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), smallFontSize);
+    fontSmall_ = LoadFont(fontBoldPath, thaiFontBoldPath, tahomaBoldPath, smallFontSize);
     if (!fontSmall_)
-        fontSmall_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), smallFontSize);
+        fontSmall_ = LoadFont(fontRegPath, thaiFontRegPath, tahomaRegPath, smallFontSize);
 
-    fontRegular_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), baseFontSize);
+    fontRegular_ = LoadFont(fontRegPath, thaiFontRegPath, tahomaRegPath, baseFontSize);
     if (!fontRegular_)
-        fontRegular_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), baseFontSize);
+        fontRegular_ = LoadFont(fontBoldPath, thaiFontBoldPath, tahomaBoldPath, baseFontSize);
 
-    fontBold_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), boldFontSize);
+    fontBold_ = LoadFont(fontBoldPath, thaiFontBoldPath, tahomaBoldPath, boldFontSize);
     if (!fontBold_)
-        fontBold_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), boldFontSize);
+        fontBold_ = LoadFont(fontRegPath, thaiFontRegPath, tahomaRegPath, boldFontSize);
 
-    fontLarge_ = LoadFont(fontBoldPath.c_str(), thaiFontBoldPath.c_str(), largeFontSize);
+    fontLarge_ = LoadFont(fontBoldPath, thaiFontBoldPath, tahomaBoldPath, largeFontSize);
     if (!fontLarge_)
-        fontLarge_ = LoadFont(fontRegPath.c_str(), thaiFontPath.c_str(), largeFontSize);
+        fontLarge_ = LoadFont(fontRegPath, thaiFontRegPath, tahomaRegPath, largeFontSize);
 
     io.FontDefault = fontRegular_ ? fontRegular_ : (io.Fonts->Fonts.empty() ? nullptr : io.Fonts->Fonts[0]);
     io.Fonts->Build();
@@ -1284,7 +1323,14 @@ void LauncherView::Render(
         if (ImGui::InvisibleButton("##title_lang_th", ImVec2(halfW, langH)))
         {
             if (!isThai)
+            {
                 lang::SetLanguage("th");
+                if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+                {
+                    std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                    LauncherState::fileString = lang::GetString("launcher_worker_complete");
+                }
+            }
         }
         if (ImGui::IsItemHovered())
         {
@@ -1297,7 +1343,14 @@ void LauncherView::Render(
         if (ImGui::InvisibleButton("##title_lang_en", ImVec2(halfW, langH)))
         {
             if (isThai)
+            {
                 lang::SetLanguage("en");
+                if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+                {
+                    std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                    LauncherState::fileString = lang::GetString("launcher_worker_complete");
+                }
+            }
         }
         if (ImGui::IsItemHovered())
         {

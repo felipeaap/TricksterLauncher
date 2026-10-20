@@ -1,6 +1,7 @@
 #include "SetupModal.h"
 #include "Language.h"
 #include "Logger.h"
+#include "LauncherState.h"
 #include <algorithm>
 #include <cmath>
 
@@ -705,6 +706,11 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
                 if (isThai)
                 {
                     lang::SetLanguage("en");
+                    if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+                    {
+                        std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                        LauncherState::fileString = lang::GetString("launcher_worker_complete");
+                    }
                 }
             }
             if (fontRegular) ImGui::PopFont();
@@ -719,6 +725,11 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
                 if (!isThai)
                 {
                     lang::SetLanguage("th");
+                    if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+                    {
+                        std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                        LauncherState::fileString = lang::GetString("launcher_worker_complete");
+                    }
                 }
             }
             if (fontRegular) ImGui::PopFont();
