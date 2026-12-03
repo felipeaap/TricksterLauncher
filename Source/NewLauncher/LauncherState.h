@@ -18,6 +18,7 @@ struct SavedAccountInfo
     std::string id;
     std::string nickname;
     bool hasPassword = false;
+    bool isRunning = false;   ///< A game client opened by this launcher is running with this account.
 };
 
 /// Snapshot of the state passed directly to the view for rendering.

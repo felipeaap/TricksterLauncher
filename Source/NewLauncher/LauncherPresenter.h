@@ -79,5 +79,10 @@ private:
 
     std::unique_ptr<AccountStore> accounts_;
     std::mutex clientsMutex_;
-    std::vector<HANDLE> clientProcesses_;
+    struct ClientProcess
+    {
+        HANDLE handle = nullptr;
+        std::string account;
+    };
+    std::vector<ClientProcess> clientProcesses_;
 };

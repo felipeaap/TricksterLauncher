@@ -127,8 +127,8 @@ void LauncherPresenter::Shutdown() noexcept
     }
 
     std::lock_guard<std::mutex> lock(clientsMutex_);
-    for (HANDLE h : clientProcesses_)
-        CloseHandle(h);
+    for (auto& client : clientProcesses_)
+        CloseHandle(client.handle);
     clientProcesses_.clear();
 }
 
@@ -136,28 +136,43 @@ void LauncherPresenter::PublishAccounts()
 {
     if (!accounts_)
         return;
+    std::vector<std::string> running;
+    {
+        std::lock_guard<std::mutex> lock(clientsMutex_);
+        for (const auto& client : clientProcesses_)
+            running.push_back(client.account);
+    }
     std::vector<SavedAccountInfo> list;
     for (const auto& a : accounts_->List())
-        list.push_back({ a.id, a.nickname, a.HasPassword() });
+    {
+        const bool isRunning = std::find(running.begin(), running.end(), a.id) != running.end();
+        list.push_back({ a.id, a.nickname, a.HasPassword(), isRunning });
+    }
     LauncherState::SetAccounts(std::move(list));
 }
 
 void LauncherPresenter::PollClientProcesses()
 {
-    std::lock_guard<std::mutex> lock(clientsMutex_);
-    for (auto it = clientProcesses_.begin(); it != clientProcesses_.end();)
+    bool changed = false;
     {
-        if (WaitForSingleObject(*it, 0) == WAIT_OBJECT_0)
+        std::lock_guard<std::mutex> lock(clientsMutex_);
+        for (auto it = clientProcesses_.begin(); it != clientProcesses_.end();)
         {
-            CloseHandle(*it);
-            it = clientProcesses_.erase(it);
+            if (WaitForSingleObject(it->handle, 0) == WAIT_OBJECT_0)
+            {
+                CloseHandle(it->handle);
+                it = clientProcesses_.erase(it);
+                changed = true;
+            }
+            else
+            {
+                ++it;
+            }
         }
-        else
-        {
-            ++it;
-        }
+        LauncherState::runningClients.store(static_cast<int>(clientProcesses_.size()), std::memory_order_relaxed);
     }
-    LauncherState::runningClients.store(static_cast<int>(clientProcesses_.size()), std::memory_order_relaxed);
+    if (changed)
+        PublishAccounts();
 }
 
 LauncherViewEvents LauncherPresenter::CreateViewEvents() noexcept
@@ -459,9 +474,12 @@ bool LauncherPresenter::LaunchGame(const std::string& account, const std::string
     {
         if (process)
         {
-            std::lock_guard<std::mutex> lock(clientsMutex_);
-            clientProcesses_.push_back(process);
-            LauncherState::runningClients.store(static_cast<int>(clientProcesses_.size()), std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lock(clientsMutex_);
+                clientProcesses_.push_back({ process, account });
+                LauncherState::runningClients.store(static_cast<int>(clientProcesses_.size()), std::memory_order_relaxed);
+            }
+            PublishAccounts();
         }
         Logger::Log("LaunchGame: Game process created successfully for " + resolved.string());
         return true;

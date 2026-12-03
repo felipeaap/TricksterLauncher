@@ -177,8 +177,8 @@ LRESULT LauncherWindow::HandleMessage(HWND window, UINT message, WPARAM widePara
             rect.left += points.x - dragOrigin_.x;
             rect.top += points.y - dragOrigin_.y;
 
-            if (dragOrigin_.x >= 0 && dragOrigin_.x <= (kDefaultWidth - 70) &&
-                dragOrigin_.y >= 0 && dragOrigin_.y <= 34)
+            if (dragOrigin_.x >= 0 && dragOrigin_.x <= (kDefaultWidth - 300) &&
+                dragOrigin_.y >= 0 && dragOrigin_.y <= 52)
             {
                 SetWindowPos(
                     window,
