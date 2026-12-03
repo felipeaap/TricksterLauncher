@@ -30,7 +30,7 @@ public:
     void RequestClose() noexcept { shouldClose_.store(true, std::memory_order_release); }
 
     void OnPlay() noexcept;
-    void OnConnect(const std::string& account, const std::string& password, bool saveAccount) noexcept;
+    void OnConnect(const std::string& account, const std::string& password, bool saveAccount, bool multiClient = false) noexcept;
     void OnCheckFiles() noexcept;
     void OnOption() noexcept;
     void OnExit() noexcept;

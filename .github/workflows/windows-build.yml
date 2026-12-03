@@ -45,6 +45,8 @@ jobs:
           Copy-Item "Output\Trickster Launcher\Splash.exe" "Output\ReleasePackage\"
           Copy-Item "Output\Trickster Launcher\LauncherUpdater.exe" "Output\ReleasePackage\"
           Copy-Item "config.example.json" "Output\ReleasePackage\"
+          New-Item -ItemType Directory -Force -Path "Output\ReleasePackage\LauncherData\lang" | Out-Null
+          Copy-Item "LauncherData\lang\*.json" "Output\ReleasePackage\LauncherData\lang\"
           Compress-Archive -Path "Output\ReleasePackage\*" -DestinationPath "Output\TricksterLauncher-win32.zip" -Force
 
           # 2. FileListGen Tool Package

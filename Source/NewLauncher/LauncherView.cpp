@@ -1002,10 +1002,45 @@ void LauncherView::RenderBeveledProgressBar(
 
 void LauncherView::SetSavedAccount(const std::string& account, bool remember) noexcept
 {
+    SetSavedAccounts(account, account.empty() ? std::vector<std::string>{} : std::vector<std::string>{ account }, remember, multiClient_);
+}
+
+void LauncherView::SetSavedAccounts(
+    const std::string& activeAccount,
+    const std::vector<std::string>& accounts,
+    bool remember,
+    bool multiClient) noexcept
+{
     rememberAccount_ = remember;
-    if (!account.empty())
+    multiClient_ = multiClient;
+    savedAccounts_ = accounts;
+    if (!activeAccount.empty())
     {
-        strncpy_s(accountBuffer_, account.c_str(), sizeof(accountBuffer_) - 1);
+        strncpy_s(accountBuffer_, activeAccount.c_str(), sizeof(accountBuffer_) - 1);
+    }
+    else if (!savedAccounts_.empty())
+    {
+        strncpy_s(accountBuffer_, savedAccounts_.front().c_str(), sizeof(accountBuffer_) - 1);
+    }
+}
+
+void LauncherView::RemoveSavedAccountLocally(const std::string& account) noexcept
+{
+    auto it = std::find(savedAccounts_.begin(), savedAccounts_.end(), account);
+    if (it != savedAccounts_.end())
+    {
+        savedAccounts_.erase(it);
+    }
+    if (strcmp(accountBuffer_, account.c_str()) == 0)
+    {
+        if (!savedAccounts_.empty())
+        {
+            strncpy_s(accountBuffer_, savedAccounts_.front().c_str(), sizeof(accountBuffer_) - 1);
+        }
+        else
+        {
+            accountBuffer_[0] = '\0';
+        }
     }
 }
 
@@ -1053,9 +1088,9 @@ void LauncherView::RenderLoginForm(
         ? (ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_EnterReturnsTrue)
         : ImGuiInputTextFlags_EnterReturnsTrue;
 
-    // Account ID Input
+    // Account ID Input + Dropdown Button for Saved Accounts
     ImGui::SetCursorPos(ImVec2(28, bottomCardY + 22));
-    ImGui::SetNextItemWidth(210.0f);
+    ImGui::SetNextItemWidth(182.0f);
     bool enterAccount = ImGui::InputTextWithHint(
         "##account_input",
         lang::GetString("launcher_login_account").c_str(),
@@ -1067,6 +1102,84 @@ void LauncherView::RenderLoginForm(
     {
         ImGui::SetKeyboardFocusHere();
     }
+
+    ImGui::SetCursorPos(ImVec2(28 + 186, bottomCardY + 22));
+    if (ImGui::ArrowButton("##account_arrow", ImGuiDir_Down))
+    {
+        ImGui::OpenPopup("##saved_accounts_popup");
+    }
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("%s", lang::GetString("launcher_saved_accounts").c_str());
+    }
+
+    // Saved Accounts Dropdown Popup
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(255, 255, 255, 255));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(186, 215, 243, 255));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(210.0f, 0.0f), ImVec2(240.0f, 220.0f));
+
+    if (ImGui::BeginPopup("##saved_accounts_popup"))
+    {
+        if (fontSmall_) ImGui::PushFont(fontSmall_);
+        ImGui::TextColored(ImVec4(0.35f, 0.45f, 0.60f, 1.0f), "%s", lang::GetString("launcher_saved_accounts").c_str());
+        ImGui::Separator();
+
+        if (savedAccounts_.empty())
+        {
+            ImGui::TextDisabled("%s", lang::GetString("launcher_no_saved_accounts").c_str());
+        }
+        else
+        {
+            std::string accountToRemove;
+            for (size_t i = 0; i < savedAccounts_.size(); ++i)
+            {
+                const auto& acc = savedAccounts_[i];
+                ImGui::PushID(static_cast<int>(i));
+
+                const bool isSelected = (strcmp(accountBuffer_, acc.c_str()) == 0);
+                if (ImGui::Selectable(acc.c_str(), isSelected, 0, ImVec2(160.0f, 0.0f)))
+                {
+                    strncpy_s(accountBuffer_, acc.c_str(), sizeof(accountBuffer_) - 1);
+                    SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
+                    ImGui::CloseCurrentPopup();
+                }
+
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(220, 38, 38, 220));
+                if (ImGui::SmallButton("X##del"))
+                {
+                    accountToRemove = acc;
+                }
+                ImGui::PopStyleColor();
+
+                ImGui::PopID();
+            }
+
+            if (!accountToRemove.empty())
+            {
+                RemoveSavedAccountLocally(accountToRemove);
+                if (events.onAccountRemoved)
+                {
+                    events.onAccountRemoved(accountToRemove);
+                }
+            }
+        }
+
+        ImGui::Separator();
+        if (ImGui::Selectable(lang::GetString("launcher_new_account").c_str()))
+        {
+            accountBuffer_[0] = '\0';
+            SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
+            ImGui::CloseCurrentPopup();
+        }
+
+        if (fontSmall_) ImGui::PopFont();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
 
     // Password Input
     ImGui::SetCursorPos(ImVec2(28, bottomCardY + 47));
@@ -1080,11 +1193,20 @@ void LauncherView::RenderLoginForm(
 
     if (fontRegular_) ImGui::PopFont();
 
-    // Remember ID Checkbox
+    // Remember ID & Multi-Client Checkboxes
     ImGui::SetCursorPos(ImVec2(28, bottomCardY + 72));
     if (fontSmall_) ImGui::PushFont(fontSmall_);
     ImGui::PushStyleColor(ImGuiCol_CheckMark, IM_COL32(37, 99, 235, 255));
     ImGui::Checkbox(lang::GetString("launcher_login_remember").c_str(), &rememberAccount_);
+
+    ImGui::SetCursorPos(ImVec2(136, bottomCardY + 72));
+    if (ImGui::Checkbox(lang::GetString("launcher_multi_client").c_str(), &multiClient_))
+    {
+        if (events.onMultiClientToggled)
+        {
+            events.onMultiClientToggled(multiClient_);
+        }
+    }
     ImGui::PopStyleColor();
     if (fontSmall_) ImGui::PopFont();
 
@@ -1133,7 +1255,7 @@ void LauncherView::RenderLoginForm(
         }
         else if (events.onConnectClicked)
         {
-            events.onConnectClicked(accountBuffer_, passwordBuffer_, rememberAccount_);
+            events.onConnectClicked(accountBuffer_, passwordBuffer_, rememberAccount_, multiClient_);
             SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
         }
     }

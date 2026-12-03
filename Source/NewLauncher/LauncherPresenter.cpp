@@ -107,9 +107,19 @@ LauncherViewEvents LauncherPresenter::CreateViewEvents() noexcept
 {
     LauncherViewEvents events;
     events.onPlayClicked = [this]() { OnPlay(); };
-    events.onConnectClicked = [this](const std::string& account, const std::string& password, bool saveAccount)
+    events.onConnectClicked = [this](const std::string& account, const std::string& password, bool saveAccount, bool multiClient)
     {
-        OnConnect(account, password, saveAccount);
+        OnConnect(account, password, saveAccount, multiClient);
+    };
+    events.onAccountRemoved = [](const std::string& account)
+    {
+        config::RemoveSavedAccount(account);
+        config::Save(L"");
+    };
+    events.onMultiClientToggled = [](bool multiClient)
+    {
+        config::MultiClient = multiClient;
+        config::Save(L"");
     };
     events.onCheckClicked = [this]() { OnCheckFiles(); };
     events.onOptionClicked = [this]() { OnOption(); };
@@ -126,7 +136,8 @@ void LauncherPresenter::OnPlay() noexcept
 void LauncherPresenter::OnConnect(
     const std::string& account,
     const std::string& password,
-    bool saveAccount) noexcept
+    bool saveAccount,
+    bool multiClient) noexcept
 {
     if (!isWorkerDone_.load(std::memory_order_acquire) || isMaintenance_)
     {
@@ -159,7 +170,7 @@ void LauncherPresenter::OnConnect(
     LauncherState::SetAuthenticating(true);
     LauncherState::SetAuthError("");
 
-    workerThread_ = std::thread([this, account, password, saveAccount]() mutable
+    workerThread_ = std::thread([this, account, password, saveAccount, multiClient]() mutable
     {
         try
         {
@@ -169,7 +180,15 @@ void LauncherPresenter::OnConnect(
             {
                 // Save or clear Remember ID preference
                 config::RememberAccount = saveAccount;
-                config::SavedAccount = saveAccount ? account : "";
+                config::MultiClient = multiClient;
+                if (saveAccount)
+                {
+                    config::AddSavedAccount(account);
+                }
+                else
+                {
+                    config::SavedAccount = "";
+                }
                 config::Save(L"");
 
                 LauncherState::SetStatus("Launching game...");
@@ -181,7 +200,17 @@ void LauncherPresenter::OnConnect(
 
                 if (launched)
                 {
-                    shouldClose_.store(true, std::memory_order_release);
+                    if (multiClient)
+                    {
+                        shouldClose_.store(false, std::memory_order_release);
+                        LauncherState::SetStatus(lang::GetString("launcher_game_launched_multi"));
+                        LauncherState::SetAuthError("");
+                        LauncherState::SetButtons(true, true, true);
+                    }
+                    else
+                    {
+                        shouldClose_.store(true, std::memory_order_release);
+                    }
                 }
                 else
                 {

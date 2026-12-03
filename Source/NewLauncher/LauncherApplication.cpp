@@ -163,7 +163,7 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     launcherView.Initialize();
-    launcherView.SetSavedAccount(config::SavedAccount, config::RememberAccount);
+    launcherView.SetSavedAccounts(config::SavedAccount, config::SavedAccounts, config::RememberAccount, config::MultiClient);
 
     ImGui_ImplWin32_Init(launcherWindow.Handle());
     ImGui_ImplDX9_Init(renderer.Device());

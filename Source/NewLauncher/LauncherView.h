@@ -30,7 +30,9 @@ struct LauncherViewEvents
     std::function<void()> onExitClicked;
     std::function<void()> onMinimizeClicked;
     std::function<void(const std::string& url)> onLinkClicked;
-    std::function<void(const std::string& account, const std::string& password, bool saveAccount)> onConnectClicked;
+    std::function<void(const std::string& account, const std::string& password, bool saveAccount, bool multiClient)> onConnectClicked;
+    std::function<void(const std::string& account)> onAccountRemoved;
+    std::function<void(bool multiClient)> onMultiClientToggled;
 };
 
 class LauncherView
@@ -51,6 +53,8 @@ public:
     void RequestClose() noexcept { shouldClose_ = true; }
 
     void SetSavedAccount(const std::string& account, bool remember = true) noexcept;
+    void SetSavedAccounts(const std::string& activeAccount, const std::vector<std::string>& accounts, bool remember = true, bool multiClient = false) noexcept;
+    void RemoveSavedAccountLocally(const std::string& account) noexcept;
     void SetAuthError(const std::string& error) noexcept { authErrorText_ = error; }
     void OpenSettings() noexcept { setupModal_.Open(); }
     void CloseSettings() noexcept { setupModal_.Close(); }
@@ -114,6 +118,8 @@ private:
     char accountBuffer_[64] = { 0 };
     char passwordBuffer_[64] = { 0 };
     bool rememberAccount_ = true;
+    bool multiClient_ = false;
+    std::vector<std::string> savedAccounts_;
     std::string authErrorText_;
 
     SetupModal setupModal_;
