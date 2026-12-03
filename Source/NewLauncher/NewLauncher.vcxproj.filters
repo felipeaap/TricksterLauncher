@@ -16,6 +16,7 @@
     <ClCompile Include="..\..\Libs\imgui\imgui_widgets.cpp"><Filter>Arquivos de Origem\imgui</Filter></ClCompile>
     <ClCompile Include="..\..\Libs\imgui\backends\imgui_impl_dx9.cpp"><Filter>Arquivos de Origem\imgui\backends</Filter></ClCompile>
     <ClCompile Include="..\..\Libs\imgui\backends\imgui_impl_win32.cpp"><Filter>Arquivos de Origem\imgui\backends</Filter></ClCompile>
+    <ClCompile Include="AccountStore.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="AuthClient.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="Config.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="DownloadManager.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
@@ -51,6 +52,7 @@
     <ClInclude Include="..\..\Libs\imgui\imstb_truetype.h"><Filter>Arquivos de Cabeçalho\imgui</Filter></ClInclude>
     <ClInclude Include="..\..\Libs\imgui\backends\imgui_impl_dx9.h"><Filter>Arquivos de Cabeçalho\imgui\backends</Filter></ClInclude>
     <ClInclude Include="..\..\Libs\imgui\backends\imgui_impl_win32.h"><Filter>Arquivos de Cabeçalho\imgui\backends</Filter></ClInclude>
+    <ClInclude Include="AccountStore.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="AuthClient.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="Config.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="DownloadManager.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>

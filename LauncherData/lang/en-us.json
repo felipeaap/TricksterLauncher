@@ -62,5 +62,12 @@
   "launcher_retry_in": "Connection lost - retrying in {s}s...",
   "launcher_pause": "PAUSE",
   "launcher_resume": "RESUME",
-  "launcher_cancel": "CANCEL"
+  "launcher_cancel": "CANCEL",
+  "launcher_save_password": "Save password",
+  "launcher_save_password_hint": "Encrypted with your Windows account (DPAPI). Only you, on this PC, can use it.",
+  "launcher_quick_login_tag": "1-click",
+  "launcher_quick_login_hint": "Log in right away with the saved password",
+  "launcher_forget_password": "Forget saved password",
+  "launcher_clients_running": "{n} game client(s) open - pick another account",
+  "launcher_saved_password_invalid": "Saved password could not be read. Please type it again."
 }

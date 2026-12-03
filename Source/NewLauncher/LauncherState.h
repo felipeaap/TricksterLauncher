@@ -3,12 +3,21 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <vector>
 
 enum class ServerStatus
 {
     Unknown = 0,
     Online = 1,
     Maintenance = 2
+};
+
+/// Saved account as shown in the UI (never carries the password).
+struct SavedAccountInfo
+{
+    std::string id;
+    std::string nickname;
+    bool hasPassword = false;
 };
 
 /// Snapshot of the state passed directly to the view for rendering.
@@ -38,6 +47,9 @@ struct LauncherViewState
     bool progressIndeterminate = false;
     int retryCountdown = 0;       ///< Seconds until automatic retry after a network error (0 = none).
     int runningClients = 0;       ///< Game clients started by this launcher still running.
+
+    std::vector<SavedAccountInfo> accounts;
+    int accountsRevision = 0;     ///< Bumps whenever the account list changes.
 };
 
 /// Shared launcher state written by worker/presenter threads and read by the render thread.
@@ -84,6 +96,11 @@ namespace LauncherState
     extern std::atomic<bool> progressIndeterminate;
     extern std::atomic<int> retryCountdown;
     extern std::atomic<int> runningClients;
+
+    extern std::mutex accountsMutex;
+    extern std::vector<SavedAccountInfo> accounts;
+    extern std::atomic<int> accountsRevision;
+    void SetAccounts(std::vector<SavedAccountInfo> list);
 
     /// Resets every progress field (call on each phase change).
     void ResetProgress();

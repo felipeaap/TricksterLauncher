@@ -75,7 +75,7 @@ std::string GameLauncher::BuildCommandLine(const std::filesystem::path& launcher
     return cmdLine;
 }
 
-bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
+bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory, HANDLE* outProcess) const
 {
     const std::filesystem::path gamePath = ResolveGamePath(launcherDirectory, options_.gameExecPath);
     std::error_code ec;
@@ -102,7 +102,7 @@ bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
     startupInfo.cb = sizeof(startupInfo);
     PROCESS_INFORMATION processInfo{};
 
-    if (!CreateProcessW(
+    const BOOL created = CreateProcessW(
             nullptr,
             cmdBuffer.data(),
             nullptr,
@@ -112,15 +112,25 @@ bool GameLauncher::Launch(const std::filesystem::path& launcherDirectory) const
             nullptr,
             workingDirectory.wstring().c_str(),
             &startupInfo,
-            &processInfo))
+            &processInfo);
+    const DWORD createError = created ? 0 : GetLastError();
+
+    // The client requires credentials on its command line; at least do not keep
+    // extra copies of them in launcher memory.
+    SecureZeroMemory(cmdBuffer.data(), cmdBuffer.size() * sizeof(wchar_t));
+    SecureZeroMemory(cmdLine.data(), cmdLine.size());
+
+    if (!created)
     {
-        const DWORD err = GetLastError();
-        Logger::LogError("GameLauncher::Launch: CreateProcessW failed with error " + std::to_string(err));
+        Logger::LogError("GameLauncher::Launch: CreateProcessW failed with error " + std::to_string(createError));
         return false;
     }
 
     CloseHandle(processInfo.hThread);
-    CloseHandle(processInfo.hProcess);
+    if (outProcess)
+        *outProcess = processInfo.hProcess;
+    else
+        CloseHandle(processInfo.hProcess);
     Logger::Log("GameLauncher::Launch: Game started successfully from " + gamePath.string());
     return true;
 }

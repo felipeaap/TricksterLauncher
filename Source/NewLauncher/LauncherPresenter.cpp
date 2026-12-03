@@ -64,6 +64,23 @@ std::filesystem::path LauncherPresenter::GetGamePath() const
 
 void LauncherPresenter::Initialize() noexcept
 {
+    try
+    {
+        accounts_ = std::make_unique<AccountStore>(GetGamePath() / "LauncherData" / "accounts.json");
+        accounts_->Load();
+        if (accounts_->List().empty() && !config::SavedAccounts.empty())
+        {
+            // One-time migration of the legacy ID-only list from config.json
+            accounts_->ImportIds(config::SavedAccounts);
+            accounts_->Save();
+        }
+        PublishAccounts();
+    }
+    catch (...)
+    {
+        Logger::LogError("LauncherPresenter: failed to initialise account store");
+    }
+
     LauncherState::SetServerStatus(ServerStatus::Unknown);
     LauncherState::SetStatus(lang::GetString("launcher_waiting_server"));
     LauncherState::SetSpeed("");
@@ -79,6 +96,8 @@ void LauncherPresenter::Initialize() noexcept
 
 void LauncherPresenter::Update() noexcept
 {
+    PollClientProcesses();
+
     if (isWorkerDone_.load(std::memory_order_acquire))
     {
         const bool canPlay = !isMaintenance_;
@@ -106,21 +125,53 @@ void LauncherPresenter::Shutdown() noexcept
     {
         workerThread_.join();
     }
+
+    std::lock_guard<std::mutex> lock(clientsMutex_);
+    for (HANDLE h : clientProcesses_)
+        CloseHandle(h);
+    clientProcesses_.clear();
+}
+
+void LauncherPresenter::PublishAccounts()
+{
+    if (!accounts_)
+        return;
+    std::vector<SavedAccountInfo> list;
+    for (const auto& a : accounts_->List())
+        list.push_back({ a.id, a.nickname, a.HasPassword() });
+    LauncherState::SetAccounts(std::move(list));
+}
+
+void LauncherPresenter::PollClientProcesses()
+{
+    std::lock_guard<std::mutex> lock(clientsMutex_);
+    for (auto it = clientProcesses_.begin(); it != clientProcesses_.end();)
+    {
+        if (WaitForSingleObject(*it, 0) == WAIT_OBJECT_0)
+        {
+            CloseHandle(*it);
+            it = clientProcesses_.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    LauncherState::runningClients.store(static_cast<int>(clientProcesses_.size()), std::memory_order_relaxed);
 }
 
 LauncherViewEvents LauncherPresenter::CreateViewEvents() noexcept
 {
     LauncherViewEvents events;
     events.onPlayClicked = [this]() { OnPlay(); };
-    events.onConnectClicked = [this](const std::string& account, const std::string& password, bool saveAccount, bool multiClient)
+    events.onConnectClicked = [this](const std::string& account, const std::string& password,
+                                     bool saveAccount, bool savePassword, bool multiClient)
     {
-        OnConnect(account, password, saveAccount, multiClient);
+        OnConnect(account, password, saveAccount, savePassword, multiClient);
     };
-    events.onAccountRemoved = [](const std::string& account)
-    {
-        config::RemoveSavedAccount(account);
-        config::Save(L"");
-    };
+    events.onQuickLogin = [this](const std::string& account) { OnQuickLogin(account); };
+    events.onAccountRemoved = [this](const std::string& account) { OnRemoveAccount(account); };
+    events.onForgetPassword = [this](const std::string& account) { OnForgetPassword(account); };
     events.onMultiClientToggled = [](bool multiClient)
     {
         config::MultiClient = multiClient;
@@ -141,10 +192,52 @@ void LauncherPresenter::OnPlay() noexcept
     // Game start clicked - View will transition to login form
 }
 
+void LauncherPresenter::OnQuickLogin(const std::string& account) noexcept
+{
+    if (!accounts_)
+        return;
+
+    auto password = accounts_->GetPassword(account);
+    if (!password.has_value() || password->empty())
+    {
+        // Blob from another Windows user/PC, or corrupted: ask for the password again.
+        accounts_->ForgetPassword(account);
+        accounts_->Save();
+        PublishAccounts();
+        LauncherState::SetAuthError(lang::GetString("launcher_saved_password_invalid"));
+        return;
+    }
+
+    OnConnect(account, *password, true, true, config::MultiClient);
+    SecureZeroMemory(password->data(), password->size());
+}
+
+void LauncherPresenter::OnRemoveAccount(const std::string& account) noexcept
+{
+    if (accounts_)
+    {
+        accounts_->Remove(account);
+        accounts_->Save();
+        PublishAccounts();
+    }
+    config::RemoveSavedAccount(account);
+    config::Save(L"");
+}
+
+void LauncherPresenter::OnForgetPassword(const std::string& account) noexcept
+{
+    if (!accounts_)
+        return;
+    accounts_->ForgetPassword(account);
+    accounts_->Save();
+    PublishAccounts();
+}
+
 void LauncherPresenter::OnConnect(
     const std::string& account,
     const std::string& password,
     bool saveAccount,
+    bool savePassword,
     bool multiClient) noexcept
 {
     if (!isWorkerDone_.load(std::memory_order_acquire) || isMaintenance_)
@@ -178,7 +271,7 @@ void LauncherPresenter::OnConnect(
     LauncherState::SetAuthenticating(true);
     LauncherState::SetAuthError("");
 
-    workerThread_ = std::thread([this, account, password, saveAccount, multiClient]() mutable
+    workerThread_ = std::thread([this, account, password, saveAccount, savePassword, multiClient]() mutable
     {
         try
         {
@@ -189,15 +282,17 @@ void LauncherPresenter::OnConnect(
                 // Save or clear Remember ID preference
                 config::RememberAccount = saveAccount;
                 config::MultiClient = multiClient;
-                if (saveAccount)
-                {
-                    config::AddSavedAccount(account);
-                }
-                else
-                {
-                    config::SavedAccount = "";
-                }
+                config::SavedAccount = saveAccount ? account : "";
                 config::Save(L"");
+
+                if (accounts_ && saveAccount)
+                {
+                    // Password is stored DPAPI-encrypted; unticking "save password" forgets it.
+                    accounts_->Upsert(account, savePassword ? std::optional<std::string>(password)
+                                                            : std::optional<std::string>(std::string()));
+                    accounts_->Save();
+                    PublishAccounts();
+                }
 
                 LauncherState::SetStatus("Launching game...");
                 LauncherState::SetAuthenticating(false);
@@ -357,8 +452,17 @@ bool LauncherPresenter::LaunchGame(const std::string& account, const std::string
         return false;
     }
 
-    if (launcher.Launch(gamePath))
+    HANDLE process = nullptr;
+    const bool launched = launcher.Launch(gamePath, &process);
+    SecureZeroMemory(options.password.data(), options.password.size());
+    if (launched)
     {
+        if (process)
+        {
+            std::lock_guard<std::mutex> lock(clientsMutex_);
+            clientProcesses_.push_back(process);
+            LauncherState::runningClients.store(static_cast<int>(clientProcesses_.size()), std::memory_order_relaxed);
+        }
         Logger::Log("LaunchGame: Game process created successfully for " + resolved.string());
         return true;
     }

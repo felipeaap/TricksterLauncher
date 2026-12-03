@@ -1044,12 +1044,32 @@ void LauncherView::RemoveSavedAccountLocally(const std::string& account) noexcep
     }
 }
 
+bool LauncherView::HasSavedPassword(const std::string& account) const noexcept
+{
+    for (const auto& info : accountInfos_)
+        if (info.id == account)
+            return info.hasPassword;
+    return false;
+}
+
 void LauncherView::RenderLoginForm(
     float bottomCardY,
     const ImVec2& winSize,
     const LauncherViewState& state,
     const LauncherViewEvents& events) noexcept
 {
+    // Sync the saved-account list published by the presenter
+    if (state.accountsRevision != accountsRevisionSeen_)
+    {
+        accountsRevisionSeen_ = state.accountsRevision;
+        accountInfos_ = state.accounts;
+        savedAccounts_.clear();
+        for (const auto& info : accountInfos_)
+            savedAccounts_.push_back(info.id);
+        if (accountBuffer_[0] == '\0' && !savedAccounts_.empty())
+            strncpy_s(accountBuffer_, savedAccounts_.front().c_str(), sizeof(accountBuffer_) - 1);
+    }
+
     // 1. Header / Status line
     ImGui::SetCursorPos(ImVec2(28, bottomCardY + 6));
     if (fontBold_) ImGui::PushFont(fontBold_);
@@ -1064,6 +1084,14 @@ void LauncherView::RenderLoginForm(
     else if (!authErrorText_.empty())
     {
         ImGui::TextColored(ImVec4(0.88f, 0.20f, 0.20f, 1.0f), "%s", authErrorText_.c_str());
+    }
+    else if (state.runningClients > 0)
+    {
+        std::string text = lang::GetString("launcher_clients_running");
+        const auto pos = text.find("{n}");
+        if (pos != std::string::npos)
+            text.replace(pos, 3, std::to_string(state.runningClients));
+        ImGui::TextColored(ImVec4(0.09f, 0.55f, 0.30f, 1.0f), "%s", text.c_str());
     }
     else
     {
@@ -1133,17 +1161,35 @@ void LauncherView::RenderLoginForm(
         else
         {
             std::string accountToRemove;
+            std::string accountToForget;
+            std::string accountToQuickLogin;
+            const std::string quickTag = lang::GetString("launcher_quick_login_tag");
             for (size_t i = 0; i < savedAccounts_.size(); ++i)
             {
                 const auto& acc = savedAccounts_[i];
+                const bool hasPw = HasSavedPassword(acc);
                 ImGui::PushID(static_cast<int>(i));
 
                 const bool isSelected = (strcmp(accountBuffer_, acc.c_str()) == 0);
-                if (ImGui::Selectable(acc.c_str(), isSelected, 0, ImVec2(160.0f, 0.0f)))
+                const std::string label = hasPw ? (acc + "  [" + quickTag + "]") : acc;
+                if (ImGui::Selectable(label.c_str(), isSelected, 0, ImVec2(hasPw ? 140.0f : 160.0f, 0.0f)))
                 {
                     strncpy_s(accountBuffer_, acc.c_str(), sizeof(accountBuffer_) - 1);
                     SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
+                    if (hasPw && !state.isAuthenticating)
+                        accountToQuickLogin = acc;
                     ImGui::CloseCurrentPopup();
+                }
+                if (hasPw && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", lang::GetString("launcher_quick_login_hint").c_str());
+
+                if (hasPw)
+                {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("-##forget"))
+                        accountToForget = acc;
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", lang::GetString("launcher_forget_password").c_str());
                 }
 
                 ImGui::SameLine();
@@ -1164,6 +1210,13 @@ void LauncherView::RenderLoginForm(
                 {
                     events.onAccountRemoved(accountToRemove);
                 }
+            }
+            if (!accountToForget.empty() && events.onForgetPassword)
+                events.onForgetPassword(accountToForget);
+            if (!accountToQuickLogin.empty() && events.onQuickLogin)
+            {
+                authErrorText_.clear();
+                events.onQuickLogin(accountToQuickLogin);
             }
         }
 
@@ -1199,7 +1252,16 @@ void LauncherView::RenderLoginForm(
     ImGui::PushStyleColor(ImGuiCol_CheckMark, IM_COL32(37, 99, 235, 255));
     ImGui::Checkbox(lang::GetString("launcher_login_remember").c_str(), &rememberAccount_);
 
-    ImGui::SetCursorPos(ImVec2(136, bottomCardY + 72));
+    ImGui::SameLine(0.0f, 10.0f);
+    if (!rememberAccount_)
+        savePassword_ = false;
+    ImGui::BeginDisabled(!rememberAccount_);
+    ImGui::Checkbox(lang::GetString("launcher_save_password").c_str(), &savePassword_);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", lang::GetString("launcher_save_password_hint").c_str());
+
+    ImGui::SameLine(0.0f, 10.0f);
     if (ImGui::Checkbox(lang::GetString("launcher_multi_client").c_str(), &multiClient_))
     {
         if (events.onMultiClientToggled)
@@ -1255,7 +1317,8 @@ void LauncherView::RenderLoginForm(
         }
         else if (events.onConnectClicked)
         {
-            events.onConnectClicked(accountBuffer_, passwordBuffer_, rememberAccount_, multiClient_);
+            events.onConnectClicked(accountBuffer_, passwordBuffer_, rememberAccount_,
+                                    rememberAccount_ && savePassword_, multiClient_);
             SecureZeroMemory(passwordBuffer_, sizeof(passwordBuffer_));
         }
     }

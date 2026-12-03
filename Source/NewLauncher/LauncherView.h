@@ -30,7 +30,9 @@ struct LauncherViewEvents
     std::function<void()> onExitClicked;
     std::function<void()> onMinimizeClicked;
     std::function<void(const std::string& url)> onLinkClicked;
-    std::function<void(const std::string& account, const std::string& password, bool saveAccount, bool multiClient)> onConnectClicked;
+    std::function<void(const std::string& account, const std::string& password, bool saveAccount, bool savePassword, bool multiClient)> onConnectClicked;
+    std::function<void(const std::string& account)> onQuickLogin;     ///< Login with the saved (DPAPI) password.
+    std::function<void(const std::string& account)> onForgetPassword;
     std::function<void(const std::string& account)> onAccountRemoved;
     std::function<void(bool multiClient)> onMultiClientToggled;
     std::function<void()> onPauseClicked;
@@ -121,8 +123,12 @@ private:
     char accountBuffer_[64] = { 0 };
     char passwordBuffer_[64] = { 0 };
     bool rememberAccount_ = true;
-    bool multiClient_ = false;
+    bool savePassword_ = true;
+    bool multiClient_ = true;
     std::vector<std::string> savedAccounts_;
+    std::vector<SavedAccountInfo> accountInfos_;
+    int accountsRevisionSeen_ = -1;
+    bool HasSavedPassword(const std::string& account) const noexcept;
     std::string authErrorText_;
 
     SetupModal setupModal_;

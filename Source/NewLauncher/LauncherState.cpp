@@ -29,6 +29,18 @@ namespace LauncherState
     std::atomic<bool> progressIndeterminate{ false };
     std::atomic<int> retryCountdown{ 0 };
     std::atomic<int> runningClients{ 0 };
+    std::mutex accountsMutex;
+    std::vector<SavedAccountInfo> accounts;
+    std::atomic<int> accountsRevision{ 0 };
+
+    void SetAccounts(std::vector<SavedAccountInfo> list)
+    {
+        {
+            std::lock_guard<std::mutex> lock(accountsMutex);
+            accounts = std::move(list);
+        }
+        accountsRevision.fetch_add(1, std::memory_order_release);
+    }
 
     void ResetProgress()
     {
@@ -85,6 +97,11 @@ namespace LauncherState
         state.progressIndeterminate = progressIndeterminate.load(std::memory_order_relaxed);
         state.retryCountdown = retryCountdown.load(std::memory_order_relaxed);
         state.runningClients = runningClients.load(std::memory_order_relaxed);
+        state.accountsRevision = accountsRevision.load(std::memory_order_acquire);
+        {
+            std::lock_guard<std::mutex> lock(accountsMutex);
+            state.accounts = accounts;
+        }
 
         return state;
     }

@@ -62,5 +62,12 @@
   "launcher_retry_in": "Conexão perdida - tentando novamente em {s}s...",
   "launcher_pause": "PAUSAR",
   "launcher_resume": "RETOMAR",
-  "launcher_cancel": "CANCELAR"
+  "launcher_cancel": "CANCELAR",
+  "launcher_save_password": "Salvar senha",
+  "launcher_save_password_hint": "Criptografada com sua conta do Windows (DPAPI). Só você, neste PC, consegue usá-la.",
+  "launcher_quick_login_tag": "1 clique",
+  "launcher_quick_login_hint": "Entrar direto com a senha salva",
+  "launcher_forget_password": "Esquecer senha salva",
+  "launcher_clients_running": "{n} cliente(s) aberto(s) - escolha outra conta",
+  "launcher_saved_password_invalid": "Não foi possível ler a senha salva. Digite-a novamente."
 }

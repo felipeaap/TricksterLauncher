@@ -8,7 +8,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <windows.h>
 
+#include "AccountStore.h"
 #include "LauncherState.h"
 #include "LauncherView.h"
 #include "UpdateTypes.h"
@@ -32,7 +34,10 @@ public:
     void RequestClose() noexcept { shouldClose_.store(true, std::memory_order_release); }
 
     void OnPlay() noexcept;
-    void OnConnect(const std::string& account, const std::string& password, bool saveAccount, bool multiClient = false) noexcept;
+    void OnConnect(const std::string& account, const std::string& password, bool saveAccount, bool savePassword, bool multiClient = false) noexcept;
+    void OnQuickLogin(const std::string& account) noexcept;
+    void OnRemoveAccount(const std::string& account) noexcept;
+    void OnForgetPassword(const std::string& account) noexcept;
     void OnCheckFiles() noexcept;
     void OnOption() noexcept;
     void OnExit() noexcept;
@@ -50,6 +55,8 @@ private:
     bool WaitWhilePaused();
     bool WaitBeforeRetry(int seconds);
     bool LaunchGame(const std::string& account = "", const std::string& password = "");
+    void PublishAccounts();
+    void PollClientProcesses();
     void RunSelfUpdate(const std::string& manifestBody, bool legacyFetched, std::string legacyHash);
     std::filesystem::path GetGamePath() const;
 
@@ -69,4 +76,8 @@ private:
     int currentVersion_ = 0;
     int updateCount_ = 0;
     std::vector<Arquivo> fileList_;
+
+    std::unique_ptr<AccountStore> accounts_;
+    std::mutex clientsMutex_;
+    std::vector<HANDLE> clientProcesses_;
 };

@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 
 #include "json.hpp"
 
@@ -22,7 +23,7 @@ namespace config
     std::string SavedAccount            = "";
     std::vector<std::string> SavedAccounts = {};
     bool RememberAccount                = true;
-    bool MultiClient                    = false;
+    bool MultiClient                    = true;   // launcher stays open for more logins
     bool ManifestRequireSignature       = true;   // secure by default
     std::string ManifestPublicKeyPem    = {};
     std::vector<std::string> PinnedCertificateHashes = {};
@@ -195,6 +196,9 @@ namespace config
 
     void Save(const std::wstring& exeDir) noexcept
     {
+        // Called from the UI thread and from worker threads.
+        static std::mutex s_saveMutex;
+        std::lock_guard<std::mutex> saveLock(s_saveMutex);
         try
         {
             std::filesystem::path configPath;
