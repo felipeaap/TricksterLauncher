@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 
 #include "json.hpp"
 
@@ -16,12 +17,14 @@ namespace config
     std::string GameExecName            = "Trickster/trickster.bin";
     std::string Region                  = "thailand";
     std::string Language                = "en-us";
-    bool IsCDNUsingSSL                  = false;
+    bool IsCDNUsingSSL                  = true;   // secure by default
     std::string AuthEndpointURL         = "";
     std::string AuthToken               = "";
     std::string SavedAccount            = "";
+    std::vector<std::string> SavedAccounts = {};
     bool RememberAccount                = true;
-    bool ManifestRequireSignature       = false;
+    bool MultiClient                    = true;   // launcher stays open for more logins
+    bool ManifestRequireSignature       = true;   // secure by default
     std::string ManifestPublicKeyPem    = {};
     std::vector<std::string> PinnedCertificateHashes = {};
 
@@ -124,6 +127,33 @@ namespace config
             getString ("auth_token",                 AuthToken);
             getString ("saved_account",              SavedAccount);
             getBool   ("remember_account",           RememberAccount);
+            getBool   ("multi_client",               MultiClient);
+
+            if (j.contains("saved_accounts") && j["saved_accounts"].is_array())
+            {
+                SavedAccounts.clear();
+                for (const auto& item : j["saved_accounts"])
+                {
+                    if (item.is_string())
+                    {
+                        const std::string acc = item.get<std::string>();
+                        if (!acc.empty() && std::find(SavedAccounts.begin(), SavedAccounts.end(), acc) == SavedAccounts.end())
+                        {
+                            SavedAccounts.push_back(acc);
+                        }
+                    }
+                }
+            }
+
+            // Backward compatibility: migrate saved_account into saved_accounts
+            if (SavedAccounts.empty() && !SavedAccount.empty() && RememberAccount)
+            {
+                SavedAccounts.push_back(SavedAccount);
+            }
+            if (SavedAccount.empty() && !SavedAccounts.empty())
+            {
+                SavedAccount = SavedAccounts.front();
+            }
 
             if (j.contains("pinned_cert_hashes") && j["pinned_cert_hashes"].is_array())
             {
@@ -166,6 +196,9 @@ namespace config
 
     void Save(const std::wstring& exeDir) noexcept
     {
+        // Called from the UI thread and from worker threads.
+        static std::mutex s_saveMutex;
+        std::lock_guard<std::mutex> saveLock(s_saveMutex);
         try
         {
             std::filesystem::path configPath;
@@ -196,14 +229,17 @@ namespace config
             if (RememberAccount)
             {
                 j["saved_account"] = SavedAccount;
+                j["saved_accounts"] = SavedAccounts;
                 j["remember_account"] = true;
             }
             else
             {
                 j["saved_account"] = "";
+                j["saved_accounts"] = nlohmann::json::array();
                 j["remember_account"] = false;
             }
 
+            j["multi_client"] = MultiClient;
             j["language"] = Language;
             j["region"] = Region;
 
@@ -215,5 +251,39 @@ namespace config
             }
         }
         catch (...) {}
+    }
+
+    void AddSavedAccount(const std::string& account) noexcept
+    {
+        if (account.empty())
+            return;
+
+        auto it = std::find(SavedAccounts.begin(), SavedAccounts.end(), account);
+        if (it != SavedAccounts.end())
+        {
+            SavedAccounts.erase(it);
+        }
+        SavedAccounts.insert(SavedAccounts.begin(), account);
+
+        if (SavedAccounts.size() > 20)
+        {
+            SavedAccounts.resize(20);
+        }
+
+        SavedAccount = account;
+        RememberAccount = true;
+    }
+
+    void RemoveSavedAccount(const std::string& account) noexcept
+    {
+        auto it = std::find(SavedAccounts.begin(), SavedAccounts.end(), account);
+        if (it != SavedAccounts.end())
+        {
+            SavedAccounts.erase(it);
+        }
+        if (SavedAccount == account)
+        {
+            SavedAccount = SavedAccounts.empty() ? "" : SavedAccounts.front();
+        }
     }
 }

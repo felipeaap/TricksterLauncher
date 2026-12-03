@@ -35,7 +35,9 @@ CDN_Test/
 Release_Test/
 downloads/
 version.dat
-/LauncherData/
+/LauncherData/*
+!/LauncherData/lang/
+!/LauncherData/manifest_public.pem
 test_subfolder/
 xampp_deploy/
 *.zip

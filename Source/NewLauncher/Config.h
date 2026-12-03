@@ -17,7 +17,15 @@ namespace config
     extern std::string AuthEndpointURL;
     extern std::string AuthToken;
     extern std::string SavedAccount;
+    extern std::vector<std::string> SavedAccounts;
     extern bool RememberAccount;
+    extern bool MultiClient;
+
+    /// Adds an account to the saved accounts list and sets it as the active saved account.
+    void AddSavedAccount(const std::string& account) noexcept;
+
+    /// Removes an account from the saved accounts list.
+    void RemoveSavedAccount(const std::string& account) noexcept;
 
     /// Automatically resolves the auth endpoint URL from LauncherCDN if not explicitly configured.
     std::string GetResolvedAuthEndpointURL() noexcept;

@@ -21,8 +21,8 @@ public:
     void Minimize() noexcept;
     bool PumpMessages() noexcept;
 
-    static constexpr int kDefaultWidth = 538;
-    static constexpr int kDefaultHeight = 480;
+    static constexpr int kDefaultWidth = 960;
+    static constexpr int kDefaultHeight = 600;
 
     HWND Handle() const noexcept { return window_; }
     bool IsRunning() const noexcept { return running_; }

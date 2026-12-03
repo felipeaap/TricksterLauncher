@@ -3,12 +3,22 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <vector>
 
 enum class ServerStatus
 {
     Unknown = 0,
     Online = 1,
     Maintenance = 2
+};
+
+/// Saved account as shown in the UI (never carries the password).
+struct SavedAccountInfo
+{
+    std::string id;
+    std::string nickname;
+    bool hasPassword = false;
+    bool isRunning = false;   ///< A game client opened by this launcher is running with this account.
 };
 
 /// Snapshot of the state passed directly to the view for rendering.
@@ -25,6 +35,22 @@ struct LauncherViewState
     ServerStatus serverStatus = ServerStatus::Unknown;
     std::string authErrorText;
     bool isAuthenticating = false;
+
+    // Detailed download progress (byte based, all workers combined)
+    long long bytesDone = 0;
+    long long bytesTotal = 0;
+    int filesDone = 0;
+    int filesTotal = 0;
+    double bytesPerSecond = 0.0;
+    double etaSeconds = -1.0;
+    bool isDownloading = false;
+    bool isPaused = false;
+    bool progressIndeterminate = false;
+    int retryCountdown = 0;       ///< Seconds until automatic retry after a network error (0 = none).
+    int runningClients = 0;       ///< Game clients started by this launcher still running.
+
+    std::vector<SavedAccountInfo> accounts;
+    int accountsRevision = 0;     ///< Bumps whenever the account list changes.
 };
 
 /// Shared launcher state written by worker/presenter threads and read by the render thread.
@@ -59,6 +85,26 @@ namespace LauncherState
     extern std::mutex authErrorMutex;
     extern std::string authErrorText;
     extern std::atomic<bool> isAuthenticating;
+
+    extern std::atomic<long long> bytesDone;
+    extern std::atomic<long long> bytesTotal;
+    extern std::atomic<int> filesDone;
+    extern std::atomic<int> filesTotal;
+    extern std::atomic<double> bytesPerSecond;
+    extern std::atomic<double> etaSeconds;
+    extern std::atomic<bool> isDownloading;
+    extern std::atomic<bool> isPaused;
+    extern std::atomic<bool> progressIndeterminate;
+    extern std::atomic<int> retryCountdown;
+    extern std::atomic<int> runningClients;
+
+    extern std::mutex accountsMutex;
+    extern std::vector<SavedAccountInfo> accounts;
+    extern std::atomic<int> accountsRevision;
+    void SetAccounts(std::vector<SavedAccountInfo> list);
+
+    /// Resets every progress field (call on each phase change).
+    void ResetProgress();
 
     /// Obtains a consistent snapshot for the view layer.
     LauncherViewState GetSnapshot();

@@ -1,6 +1,7 @@
-// Microsoft Visual C++ generated resource script.
+﻿// Microsoft Visual C++ generated resource script.
 //
 #include "resource.h"
+#include "../version.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 #include "winres.h"
@@ -31,5 +32,43 @@ END
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
 IDI_ICON1               ICON                    "Resources/LauncherUpdater.ico"
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Version
+//
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION LAUNCHER_VER_MAJOR,LAUNCHER_VER_MINOR,LAUNCHER_VER_PATCH,LAUNCHER_VER_BUILD
+ PRODUCTVERSION LAUNCHER_VER_MAJOR,LAUNCHER_VER_MINOR,LAUNCHER_VER_PATCH,LAUNCHER_VER_BUILD
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Trickster Online"
+            VALUE "FileDescription", "Trickster Online Launcher Updater"
+            VALUE "FileVersion", LAUNCHER_VER_STR
+            VALUE "InternalName", "LauncherUpdater.exe"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Trickster Online. All rights reserved."
+            VALUE "OriginalFilename", "LauncherUpdater.exe"
+            VALUE "ProductName", "Trickster Online"
+            VALUE "ProductVersion", LAUNCHER_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
 
 #endif    // English (United States) resources

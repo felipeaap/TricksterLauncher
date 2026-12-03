@@ -693,46 +693,35 @@ void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall
             if (fontBold) ImGui::PushFont(fontBold);
             ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_lang_label").c_str());
             if (fontBold) ImGui::PopFont();
-            curY += 36.0f;
+            curY += 34.0f;
 
-            const bool isThai = lang::IsThai();
+            const std::string currentLang = lang::GetCurrentLanguage();
+            const auto availableLangs = lang::GetAvailableLanguages();
 
-            // English Option
-            ImGui::SetCursorPos(ImVec2(contentX + 24.0f, curY));
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            bool selectEn = !isThai;
-            if (ImGui::RadioButton("English (US)  -  Game Flag: [english]", selectEn))
+            for (size_t i = 0; i < availableLangs.size(); ++i)
             {
-                if (isThai)
+                const auto& langInfo = availableLangs[i];
+                ImGui::SetCursorPos(ImVec2(contentX + 24.0f, curY));
+                if (fontRegular) ImGui::PushFont(fontRegular);
+
+                const bool isSelected = (currentLang == langInfo.code);
+                std::string radioLabel = langInfo.displayName + "  (" + langInfo.code + ")  -  Flag: [" + langInfo.region + "]";
+
+                if (ImGui::RadioButton(radioLabel.c_str(), isSelected))
                 {
-                    lang::SetLanguage("en");
-                    if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+                    if (!isSelected)
                     {
-                        std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                        LauncherState::fileString = lang::GetString("launcher_worker_complete");
+                        lang::SetLanguage(langInfo.code);
+                        if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+                        {
+                            std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                            LauncherState::fileString = lang::GetString("launcher_worker_complete");
+                        }
                     }
                 }
+                if (fontRegular) ImGui::PopFont();
+                curY += 32.0f;
             }
-            if (fontRegular) ImGui::PopFont();
-            curY += 40.0f;
-
-            // Thai Option
-            ImGui::SetCursorPos(ImVec2(contentX + 24.0f, curY));
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            bool selectTh = isThai;
-            if (ImGui::RadioButton("ภาษาไทย (Thai)  -  Game Flag: [thailand]", selectTh))
-            {
-                if (!isThai)
-                {
-                    lang::SetLanguage("th");
-                    if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
-                    {
-                        std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                        LauncherState::fileString = lang::GetString("launcher_worker_complete");
-                    }
-                }
-            }
-            if (fontRegular) ImGui::PopFont();
         }
 
         ImGui::PopStyleColor(14);

@@ -14,9 +14,10 @@ public:
 
     struct Options
     {
-        int maxRetries = 3;
+        int maxRetries = 8;                ///< Tolerant of flaky connections.
         int connectionTimeoutSeconds = 10;
-        int retryDelayMilliseconds = 500;
+        int readTimeoutSeconds = 30;       ///< Stall detection: no bytes for this long -> reconnect.
+        int retryDelayMilliseconds = 1000; ///< Exponential backoff base (capped at ~32x).
         int maxConnections = 4;
         long long multiConnectionThresholdBytes = 8LL * 1024 * 1024;
         long long segmentSizeBytes = 4LL * 1024 * 1024;

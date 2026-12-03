@@ -55,8 +55,7 @@ bool LaunchAndVerify(const std::filesystem::path& path)
     }
     else if (result == WAIT_OBJECT_0)
     {
-        // Process exited within 5 seconds - check if it exited with EXIT_SUCCESS (0)
-        // (for example, when requesting admin elevation via RelaunchAsAdmin and delegating)
+        // Process exited within 5 seconds - accept only a clean EXIT_SUCCESS (0)
         DWORD exitCode = 1;
         if (GetExitCodeProcess(pi.hProcess, &exitCode) && exitCode == 0)
         {
@@ -100,11 +99,19 @@ int main(int argc, char** argv)
 
     if (!pidArg.empty())
     {
+        DWORD pid = 0;
         try
         {
-            WaitForProcess(static_cast<DWORD>(std::stoul(pidArg)));
+            pid = static_cast<DWORD>(std::stoul(pidArg));
         }
-        catch (...) {}
+        catch (...)
+        {
+            return 2;
+        }
+
+        // Never touch the target while the old launcher is still running.
+        if (!WaitForProcess(pid))
+            return 7;
     }
 
     const std::filesystem::path target(targetArg);

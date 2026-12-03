@@ -283,10 +283,6 @@ bool GameSettings::Save(const GameConfig& config) noexcept
     TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_WOW64_32KEY, config);
     TrySaveToKey(HKEY_CURRENT_USER, GetRegistrySubKey(), KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_WOW64_64KEY, config);
 
-    // 3. Also sync to HKLM WOW6432Node if available
-    TrySaveToKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Ntreev\\Trickster_NT\\Setup", KEY_SET_VALUE | KEY_CREATE_SUB_KEY, config);
-    TrySaveToKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Ntreev\\Trickster_NT\\Setup", KEY_SET_VALUE | KEY_CREATE_SUB_KEY, config);
-
     if (hkcuOk)
     {
         Logger::Log("GameSettings: Successfully saved settings to HKCU\\SOFTWARE\\Ntreev\\Trickster_NT\\Setup (" + std::to_string(config.widthPixel) + "x" + std::to_string(config.heightPixel) + ", fs=" + std::to_string(config.fullScreen ? 1 : 0) + ").");

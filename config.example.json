@@ -11,5 +11,7 @@
   "region": "thailand",
   "manifest_require_signature": true,
   "manifest_public_key_pem": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----",
-  "pinned_cert_hashes": []
+  "pinned_cert_hashes": [],
+  "saved_accounts": [],
+  "multi_client": false
 }

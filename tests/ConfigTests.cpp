@@ -137,12 +137,30 @@ void RunConfigTests()
         assert(loaded == true);
         assert(lang::GetString("launcher_game_start") == "INICIAR JOGO");
         assert(lang::GetString("launcher_options") == "OPÇÕES");
-        // Fallback for unprovided key
-        assert(lang::GetString("launcher_exit") == "EXIT");
+        // Key missing from the JSON falls back to the built-in pt-br table
+        assert(lang::GetString("launcher_exit") == "SAIR");
 
         // Reset back to en-us
         lang::Load(tmpDir.wstring(), "en-us");
         assert(lang::GetString("launcher_game_start") == "GAME START");
+
+        // Test discovery of languages
+        auto available = lang::GetAvailableLanguages(tmpDir.wstring());
+        bool foundPt = false;
+        bool foundEn = false;
+        for (const auto& item : available) {
+            if (item.code == "pt-br") foundPt = true;
+            if (item.code == "en-us") foundEn = true;
+        }
+        assert(foundPt);
+        assert(foundEn);
+
+        // Test pt-br language switching and region synchronization
+        lang::SetLanguage("pt-br", tmpDir.wstring());
+        assert(lang::GetCurrentLanguage() == "pt-br");
+        assert(lang::IsThai() == false);
+        assert(config::Region == "english");
+        assert(lang::GetString("launcher_game_start") == "INICIAR JOGO");
 
         // Test Thai language switching and region synchronization
         lang::SetLanguage("th", tmpDir.wstring());
@@ -221,6 +239,57 @@ void RunConfigTests()
         // Reset mock mode
         GameSettings::EnableMockMode(false);
         assert(GameSettings::IsMockModeEnabled() == false);
+    }
+
+    // ── Test 9: Multi-Account & Multi-Client persistence ────────────────────
+    {
+        const char* json = R"({
+            "saved_account": "PrimaryAcc",
+            "saved_accounts": ["PrimaryAcc", "AltAcc", "TraderShop"],
+            "remember_account": true,
+            "multi_client": true
+        })";
+        const std::wstring dir = WriteTempConfig(json);
+        config::Load(dir);
+
+        assert(config::SavedAccount == "PrimaryAcc");
+        assert(config::SavedAccounts.size() == 3);
+        assert(config::SavedAccounts[0] == "PrimaryAcc");
+        assert(config::SavedAccounts[1] == "AltAcc");
+        assert(config::SavedAccounts[2] == "TraderShop");
+        assert(config::RememberAccount == true);
+        assert(config::MultiClient == true);
+
+        // Test AddSavedAccount moves new account to top and updates active account
+        config::AddSavedAccount("BufferFox");
+        assert(config::SavedAccount == "BufferFox");
+        assert(config::SavedAccounts.size() == 4);
+        assert(config::SavedAccounts[0] == "BufferFox");
+
+        // Re-adding existing account moves it to front without duplicates
+        config::AddSavedAccount("AltAcc");
+        assert(config::SavedAccount == "AltAcc");
+        assert(config::SavedAccounts.size() == 4);
+        assert(config::SavedAccounts[0] == "AltAcc");
+
+        // Test RemoveSavedAccount
+        config::RemoveSavedAccount("AltAcc");
+        assert(config::SavedAccounts.size() == 3);
+        assert(config::SavedAccount == "BufferFox");
+
+        // Test Backward Compatibility Migration (when only saved_account exists in JSON)
+        const char* legacyJson = R"({
+            "saved_account": "LegacyUser",
+            "remember_account": true
+        })";
+        const std::wstring legacyDir = WriteTempConfig(legacyJson);
+        config::SavedAccounts.clear();
+        config::Load(legacyDir);
+        assert(config::SavedAccount == "LegacyUser");
+        assert(config::SavedAccounts.size() == 1);
+        assert(config::SavedAccounts[0] == "LegacyUser");
+
+        RemoveTempConfig();
     }
 
     std::cout << "[PASS] Config, Language (i18n), and GameSettings tests passed!" << std::endl;

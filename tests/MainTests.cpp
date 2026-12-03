@@ -13,6 +13,7 @@ void RunFileVerifierTests();
 void RunGameLauncherTests();
 void RunManifestManagerTests();
 void RunUpdateInstallerTests();
+void RunAccountStoreTests();
 
 int main()
 {
@@ -39,9 +40,10 @@ int main()
         RunGameLauncherTests();
         RunManifestManagerTests();
         RunUpdateInstallerTests();
+        RunAccountStoreTests();
 
         std::cout << "========================================" << std::endl;
-        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (11/11 suites)" << std::endl;
+        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (12/12 suites)" << std::endl;
         std::cout << "========================================" << std::endl;
         return 0;
     }

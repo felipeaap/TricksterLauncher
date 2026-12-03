@@ -93,13 +93,15 @@ struct SegmentState
 };
 
 template <typename Client>
-void ConfigureClient(Client& client, int timeoutSeconds)
+void ConfigureClient(Client& client, int timeoutSeconds, int readTimeoutSeconds = 0)
 {
+    if (readTimeoutSeconds <= 0)
+        readTimeoutSeconds = timeoutSeconds;
     client.set_follow_location(true);
     client.set_keep_alive(true);
     client.set_tcp_nodelay(true);
     client.set_connection_timeout(timeoutSeconds, 0);
-    client.set_read_timeout(timeoutSeconds, 0);
+    client.set_read_timeout(readTimeoutSeconds, 0);
     client.set_write_timeout(timeoutSeconds, 0);
     client.set_socket_options([](socket_t sock)
     {
@@ -109,14 +111,16 @@ void ConfigureClient(Client& client, int timeoutSeconds)
 }
 
 template <>
-inline void ConfigureClient<httplib::SSLClient>(httplib::SSLClient& client, int timeoutSeconds)
+inline void ConfigureClient<httplib::SSLClient>(httplib::SSLClient& client, int timeoutSeconds, int readTimeoutSeconds)
 {
+    if (readTimeoutSeconds <= 0)
+        readTimeoutSeconds = timeoutSeconds;
     ssl_utils::ConfigureSslClient(client);
     client.set_follow_location(true);
     client.set_keep_alive(true);
     client.set_tcp_nodelay(true);
     client.set_connection_timeout(timeoutSeconds, 0);
-    client.set_read_timeout(timeoutSeconds, 0);
+    client.set_read_timeout(readTimeoutSeconds, 0);
     client.set_write_timeout(timeoutSeconds, 0);
     client.set_socket_options([](socket_t sock)
     {
@@ -130,7 +134,7 @@ long long CalculateBackoffWithJitter(int baseDelayMs, int attempt)
     if (baseDelayMs <= 0)
         return 0;
 
-    const long long expBackoff = static_cast<long long>(baseDelayMs) * (1LL << (std::min)(attempt, 4));
+    const long long expBackoff = static_cast<long long>(baseDelayMs) * (1LL << (std::min)(attempt, 5));
     thread_local std::mt19937_64 rng(std::random_device{}());
     std::uniform_int_distribution<long long> dist(expBackoff / 2, expBackoff);
     return dist(rng);
@@ -420,6 +424,7 @@ bool DownloadRange(Client& client,
                    const DownloadManager::SpeedCallback& speedCallback,
                    const std::chrono::steady_clock::time_point& overallStart,
                    int timeoutSeconds,
+                   int readTimeoutSeconds,
                    const DownloadManager::CancelCallback& cancelCheck = {})
 {
     if (start > end)
@@ -428,7 +433,7 @@ bool DownloadRange(Client& client,
     if (cancelCheck && cancelCheck())
         return false;
 
-    ConfigureClient(client, timeoutSeconds);
+    ConfigureClient(client, timeoutSeconds, readTimeoutSeconds);
 
     httplib::Headers headers;
     headers.emplace("Range", "bytes=" + std::to_string(start) + "-" + std::to_string(end));
@@ -535,13 +540,15 @@ bool DownloadSingleWithResume(Client& client,
     const auto overallStart = std::chrono::steady_clock::now();
     std::atomic<long long> downloadedTotal{ offset };
     auto lastCallbackTime = std::chrono::steady_clock::now();
+    int progressResets = 0;
+    constexpr int kMaxProgressResets = 100;
 
     for (int attempt = 0; attempt <= options.maxRetries; ++attempt)
     {
         if (cancelCheck && cancelCheck())
             return false;
 
-        ConfigureClient(client, options.connectionTimeoutSeconds);
+        ConfigureClient(client, options.connectionTimeoutSeconds, options.readTimeoutSeconds);
 
         httplib::Headers headers;
         if (offset > 0)
@@ -676,6 +683,19 @@ bool DownloadSingleWithResume(Client& client,
             std::filesystem::remove(partPath, error);
             offset = 0;
             downloadedTotal.store(0, std::memory_order_relaxed);
+        }
+
+        // A dropped connection that still delivered bytes is progress on a bad
+        // link, not a hard failure: resume from the new offset without spending
+        // a retry (bounded so a misbehaving server cannot loop forever).
+        if (received > 0 && progressResets < kMaxProgressResets)
+        {
+            ++progressResets;
+            attempt = -1;
+            error.clear();
+            if (std::filesystem::exists(partPath, error))
+                offset = static_cast<long long>(std::filesystem::file_size(partPath, error));
+            continue;
         }
 
         if (attempt < options.maxRetries && options.retryDelayMilliseconds > 0)
@@ -895,12 +915,12 @@ bool DownloadMulti(const std::string& host,
             if (useSsl)
             {
                 sslClient = std::make_unique<httplib::SSLClient>(host, port);
-                ConfigureClient(*sslClient, options.connectionTimeoutSeconds);
+                ConfigureClient(*sslClient, options.connectionTimeoutSeconds, options.readTimeoutSeconds);
             }
             else
             {
                 plainClient = std::make_unique<httplib::Client>(host, port);
-                ConfigureClient(*plainClient, options.connectionTimeoutSeconds);
+                ConfigureClient(*plainClient, options.connectionTimeoutSeconds, options.readTimeoutSeconds);
             }
 
             auto caller = [&](long long start, long long end,
@@ -913,14 +933,14 @@ bool DownloadMulti(const std::string& host,
                     return DownloadRange(*sslClient, remotePath, partPath,
                                          start, end, segProg, progCb, spdCb,
                                          overallStart, options.connectionTimeoutSeconds,
-                                         cancelCheck);
+                                         options.readTimeoutSeconds, cancelCheck);
                 }
                 else
                 {
                     return DownloadRange(*plainClient, remotePath, partPath,
                                          start, end, segProg, progCb, spdCb,
                                          overallStart, options.connectionTimeoutSeconds,
-                                         cancelCheck);
+                                         options.readTimeoutSeconds, cancelCheck);
                 }
             };
 
@@ -1131,7 +1151,21 @@ bool DownloadManager::Download(const std::string& remotePath,
                                 cancelCheck);
     }
 
-    if (!success && (!cancelCheck || !cancelCheck()))
+    bool keepMultiProgress = false;
+    if (isMulti && !success && (!cancelCheck || !cancelCheck()))
+    {
+        // If some segments already completed, the server does support Range and
+        // the failure was the network. Keep .part/.meta so the next attempt
+        // resumes instead of throwing the progress away with a single-stream fallback.
+        std::vector<SegmentState> saved;
+        if (LoadMetadata(metadataPath, info.size, (std::max)(1LL, options_.segmentSizeBytes), expectedHash, saved))
+        {
+            keepMultiProgress = std::any_of(saved.begin(), saved.end(),
+                [](const SegmentState& s) { return s.complete; });
+        }
+    }
+
+    if (!success && !keepMultiProgress && (!cancelCheck || !cancelCheck()))
     {
         // Standard single download with resume / fallback
         std::error_code error;

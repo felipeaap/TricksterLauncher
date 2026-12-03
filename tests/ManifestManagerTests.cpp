@@ -72,7 +72,7 @@ void RunManifestManagerTests()
             assert(files[0].FileSize == 200);
         }
 
-        // ── Test 3: Lazy fast-path when up-to-date and not full check ──
+        // ── Test 3: File list is always loaded, even when version is up-to-date ──
         {
             const char* json = R"({
                 "version": 5,
@@ -86,10 +86,10 @@ void RunManifestManagerTests()
             int parsedVer = ManifestManager::Parse(json, files, false, localVer);
 
             assert(parsedVer == 5);
-            // Lazy fast-path skips parsing file list
-            assert(files.empty());
+            // Integrity is always checked against the latest manifest
+            assert(files.size() == 1);
 
-            // But full check parses files even if version is up-to-date
+            // Full check also parses files
             parsedVer = ManifestManager::Parse(json, files, true, localVer);
             assert(parsedVer == 5);
             assert(files.size() == 1);

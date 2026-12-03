@@ -20,7 +20,8 @@ public:
 
     static std::filesystem::path ResolveGamePath(const std::filesystem::path& launcherDirectory, const std::string& gameExecPath = {});
     std::string BuildCommandLine(const std::filesystem::path& launcherDirectory) const;
-    bool Launch(const std::filesystem::path& launcherDirectory) const;
+    /// outProcess (optional) receives the game process handle; the caller must CloseHandle it.
+    bool Launch(const std::filesystem::path& launcherDirectory, HANDLE* outProcess = nullptr) const;
     static bool IsGameRunning() noexcept;
 
 private:

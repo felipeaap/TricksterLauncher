@@ -1,12 +1,16 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+#include <windows.h>
 
+#include "AccountStore.h"
 #include "LauncherState.h"
 #include "LauncherView.h"
 #include "UpdateTypes.h"
@@ -30,20 +34,30 @@ public:
     void RequestClose() noexcept { shouldClose_.store(true, std::memory_order_release); }
 
     void OnPlay() noexcept;
-    void OnConnect(const std::string& account, const std::string& password, bool saveAccount) noexcept;
+    void OnConnect(const std::string& account, const std::string& password, bool saveAccount, bool savePassword, bool multiClient = false) noexcept;
+    void OnQuickLogin(const std::string& account) noexcept;
+    void OnRemoveAccount(const std::string& account) noexcept;
+    void OnForgetPassword(const std::string& account) noexcept;
     void OnCheckFiles() noexcept;
     void OnOption() noexcept;
     void OnExit() noexcept;
     void OnOpenLink(const std::string& url) noexcept;
+    void OnPause() noexcept;
+    void OnResume() noexcept;
+    void OnCancelDownload() noexcept;
 
 private:
     std::vector<std::string> GetEndpoints() const;
     bool FetchFromCDN(const std::string& path, std::string& outBody) const;
     std::string FetchFromCDN(const std::string& path) const;
     void CheckUpdatesAsync(bool isFullCheck);
-    bool RunInstaller(const std::vector<Arquivo>& files, int pendingUpdateCount);
+    bool RunInstaller(std::vector<Arquivo>& files, int pendingUpdateCount);
+    bool WaitWhilePaused();
+    bool WaitBeforeRetry(int seconds);
     bool LaunchGame(const std::string& account = "", const std::string& password = "");
-    void CheckSelfUpdate();
+    void PublishAccounts();
+    void PollClientProcesses();
+    void RunSelfUpdate(const std::string& manifestBody, bool legacyFetched, std::string legacyHash);
     std::filesystem::path GetGamePath() const;
 
     std::thread workerThread_;
@@ -51,6 +65,10 @@ private:
     std::atomic<bool> isRunning_{ false };
     std::atomic<bool> isMaintenance_{ false };
     std::atomic<bool> cancelRequested_{ false };
+    std::atomic<bool> pauseRequested_{ false };
+    std::atomic<bool> downloadCancelled_{ false };
+    std::mutex pauseMutex_;
+    std::condition_variable pauseCv_;
     bool isVerifying_ = false;
     std::atomic<bool> shouldClose_{ false };
 
@@ -58,4 +76,13 @@ private:
     int currentVersion_ = 0;
     int updateCount_ = 0;
     std::vector<Arquivo> fileList_;
+
+    std::unique_ptr<AccountStore> accounts_;
+    std::mutex clientsMutex_;
+    struct ClientProcess
+    {
+        HANDLE handle = nullptr;
+        std::string account;
+    };
+    std::vector<ClientProcess> clientProcesses_;
 };

@@ -12,6 +12,7 @@
 #include "SetupModal.h"
 #include "LauncherState.h"
 #include "imgui.h"
+#include "Theme.h"
 
 enum class ButtonIcon
 {
@@ -22,6 +23,14 @@ enum class ButtonIcon
     Exit
 };
 
+enum class FlatButtonKind
+{
+    Primary,    ///< Filled accent (main call to action)
+    Secondary,  ///< White with border
+    Ghost,      ///< Text only, soft fill on hover
+    Chrome      ///< Window chrome (minimize, language)
+};
+
 struct LauncherViewEvents
 {
     std::function<void()> onPlayClicked;
@@ -30,7 +39,14 @@ struct LauncherViewEvents
     std::function<void()> onExitClicked;
     std::function<void()> onMinimizeClicked;
     std::function<void(const std::string& url)> onLinkClicked;
-    std::function<void(const std::string& account, const std::string& password, bool saveAccount)> onConnectClicked;
+    std::function<void(const std::string& account, const std::string& password, bool saveAccount, bool savePassword, bool multiClient)> onConnectClicked;
+    std::function<void(const std::string& account)> onQuickLogin;     ///< Login with the saved (DPAPI) password.
+    std::function<void(const std::string& account)> onForgetPassword;
+    std::function<void(const std::string& account)> onAccountRemoved;
+    std::function<void(bool multiClient)> onMultiClientToggled;
+    std::function<void()> onPauseClicked;
+    std::function<void()> onResumeClicked;
+    std::function<void()> onCancelClicked;
 };
 
 class LauncherView
@@ -39,8 +55,8 @@ public:
     LauncherView() = default;
     ~LauncherView();
 
-    static constexpr int kWidth = 538;
-    static constexpr int kHeight = 480;
+    static constexpr int kWidth = 960;
+    static constexpr int kHeight = 600;
 
     void Initialize() noexcept;
     void Render(
@@ -51,6 +67,8 @@ public:
     void RequestClose() noexcept { shouldClose_ = true; }
 
     void SetSavedAccount(const std::string& account, bool remember = true) noexcept;
+    void SetSavedAccounts(const std::string& activeAccount, const std::vector<std::string>& accounts, bool remember = true, bool multiClient = false) noexcept;
+    void RemoveSavedAccountLocally(const std::string& account) noexcept;
     void SetAuthError(const std::string& error) noexcept { authErrorText_ = error; }
     void OpenSettings() noexcept { setupModal_.Open(); }
     void CloseSettings() noexcept { setupModal_.Close(); }
@@ -102,11 +120,30 @@ private:
         bool showRulerNumbers = true,
         ImFont* fontSmall = nullptr) noexcept;
 
-    void RenderLoginForm(
-        float bottomCardY,
-        const ImVec2& winSize,
-        const LauncherViewState& state,
-        const LauncherViewEvents& events) noexcept;
+    bool FlatButton(
+        const char* id,
+        const char* label,
+        const ImVec2& pos,
+        const ImVec2& size,
+        FlatButtonKind kind,
+        bool disabled,
+        ImFont* font) noexcept;
+
+    void SyncAccounts(const LauncherViewState& state) noexcept;
+    void BeginLoginForm(const std::string& account) noexcept;
+    void StartPlay(const std::string& account, const LauncherViewState& state, const LauncherViewEvents& events) noexcept;
+    void SubmitLogin(const LauncherViewEvents& events) noexcept;
+
+    void RenderTopBar(const LauncherViewState& state, const LauncherViewEvents& events, bool modalActive) noexcept;
+    void RenderBanner(const ImVec2& p0, const ImVec2& p1) noexcept;
+    void RenderProgressCard(const ImVec2& p0, const ImVec2& p1, const LauncherViewState& state,
+                            const LauncherViewEvents& events, bool modalActive) noexcept;
+    void RenderAccountsPanel(const ImVec2& p0, const ImVec2& p1, const LauncherViewState& state,
+                             const LauncherViewEvents& events, bool modalActive) noexcept;
+    void RenderAccountList(const ImVec2& p0, const ImVec2& size, const LauncherViewState& state,
+                           const LauncherViewEvents& events, bool modalActive) noexcept;
+    bool RenderLoginFields(const ImVec2& p0, float width, const LauncherViewState& state,
+                           const LauncherViewEvents& events) noexcept;
 
     bool shouldClose_ = false;
     bool showLoginForm_ = false;
@@ -114,7 +151,17 @@ private:
     char accountBuffer_[64] = { 0 };
     char passwordBuffer_[64] = { 0 };
     bool rememberAccount_ = true;
+    bool savePassword_ = true;
+    bool multiClient_ = true;
+    std::vector<std::string> savedAccounts_;
+    std::vector<SavedAccountInfo> accountInfos_;
+    int accountsRevisionSeen_ = -1;
+    bool HasSavedPassword(const std::string& account) const noexcept;
     std::string authErrorText_;
+    std::string selectedAccount_;
+    bool focusAccountNext_ = false;
+    bool focusPasswordNext_ = false;
+    bool wasAuthenticating_ = false;
 
     SetupModal setupModal_;
 
@@ -122,6 +169,9 @@ private:
     ImFont* fontRegular_ = nullptr;
     ImFont* fontBold_ = nullptr;
     ImFont* fontLarge_ = nullptr;
+    ImFont* fontDisplay_ = nullptr;  ///< Bold 21px: logo, panel titles, Play button.
+    ImFont* fontLabel_ = nullptr;    ///< Bold 14px: buttons, names.
+    ImFont* fontCaption_ = nullptr;  ///< Regular 12.5px: secondary text.
     float animFileProgress_ = 0.0f;
     float animTotalProgress_ = 0.0f;
     float gameStartUnlockSweep_ = 0.0f;

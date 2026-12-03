@@ -13,7 +13,9 @@ public:
 
     explicit FileVerifier(ProgressCallback progress = {});
 
-    int CountUpdates(std::vector<Arquivo>& files) const;
+    /// ignoreCache = true forces a full rehash (used by "Check Files") so files
+    /// modified without changing size/mtime are still detected.
+    int CountUpdates(std::vector<Arquivo>& files, bool ignoreCache = false) const;
     static void RecordInCache(const std::string& filePath, const std::string& fileHash);
     static void RecordInCacheBatch(const std::vector<std::pair<std::string, std::string>>& items);
 

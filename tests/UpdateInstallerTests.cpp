@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -43,6 +44,36 @@ void RunUpdateInstallerTests()
         );
     };
     svr.Get("/nested/path/downloaded_file.dat", handleFile);
+
+    // Multi-file payloads of different sizes (deterministic content per name)
+    auto makeContent = [](size_t size, char seed)
+    {
+        std::string data(size, '\0');
+        for (size_t i = 0; i < size; ++i)
+            data[i] = static_cast<char>(seed + (i * 31) % 97);
+        return data;
+    };
+    const std::vector<std::pair<std::string, std::string>> multiFiles = {
+        { "multi/a.dat", makeContent(150 * 1024, 'a') },
+        { "multi/b.dat", makeContent(900 * 1024, 'b') },
+        { "multi/c.dat", makeContent(40 * 1024, 'c') },
+        { "multi/d.dat", makeContent(2 * 1024 * 1024, 'd') },
+        { "multi/e.dat", makeContent(300 * 1024, 'e') },
+        { "multi/f.dat", makeContent(10 * 1024, 'f') },
+    };
+    for (const auto& [path, content] : multiFiles)
+    {
+        const std::string* body = &content;
+        svr.Get("/" + path, [body](const httplib::Request&, httplib::Response& res)
+        {
+            res.set_header("Accept-Ranges", "bytes");
+            res.set_content(*body, "application/octet-stream");
+        });
+    }
+    svr.Get("/retry/a_ok.dat", [&](const httplib::Request&, httplib::Response& res)
+    { res.set_content(multiFiles[0].second, "application/octet-stream"); });
+    svr.Get("/retry/c_ok.dat", [&](const httplib::Request&, httplib::Response& res)
+    { res.set_content(multiFiles[2].second, "application/octet-stream"); });
 
     const int port = 18092;
     std::thread serverThread([&]()
@@ -124,6 +155,90 @@ void RunUpdateInstallerTests()
             int updatesNeeded = verifier.CountUpdates(verifyFiles);
             assert(updatesNeeded == 0);
             assert(verifyFiles[0].ToUpdate == false);
+        }
+
+        auto hashOf = [](const std::string& content)
+        {
+            {
+                std::ofstream f("temp_hash.dat", std::ios::binary);
+                f << content;
+            }
+            const std::string h = integrity::createSHA256FromFile("temp_hash.dat");
+            std::filesystem::remove("temp_hash.dat");
+            return h;
+        };
+
+        DownloadManager::Options fastOptions;
+        fastOptions.maxRetries = 0;
+        fastOptions.retryDelayMilliseconds = 0;
+
+        // ── Test 5: Parallel multi-file install reports monotonic, byte-based progress ──
+        {
+            std::vector<Arquivo> files;
+            long long totalBytes = 0;
+            int id = 1;
+            for (const auto& [path, content] : multiFiles)
+            {
+                files.push_back({ id++, hashOf(content), path, true, static_cast<long long>(content.size()) });
+                totalBytes += static_cast<long long>(content.size());
+            }
+
+            UpdateInstaller installer({ "127.0.0.1:18092" }, false, fastOptions);
+            std::mutex m;
+            std::vector<float> fractions;
+            InstallProgress last;
+            std::vector<std::string> completed;
+
+            const bool result = installer.Install(
+                files, static_cast<int>(files.size()), {}, {}, {}, {},
+                [&](const InstallProgress& p)
+                {
+                    std::lock_guard<std::mutex> lock(m);
+                    fractions.push_back(p.fraction);
+                    last = p;
+                },
+                &completed);
+
+            assert(result == true);
+            assert(completed.size() == files.size());
+            assert(!fractions.empty());
+            for (size_t i = 1; i < fractions.size(); ++i)
+                assert(fractions[i] >= fractions[i - 1] && "progress must never go backwards");
+            assert(last.fraction == 1.0f);
+            assert(last.bytesTotal == totalBytes);
+            assert(last.bytesDone == totalBytes);
+            assert(last.filesDone == static_cast<int>(files.size()));
+            assert(last.filesTotal == static_cast<int>(files.size()));
+            assert(!last.sizeUnknown);
+        }
+
+        // ── Test 6: One failing file does not abort the others ──
+        {
+            std::vector<Arquivo> files = {
+                { 1, hashOf(multiFiles[0].second), "retry/a_ok.dat", true, static_cast<long long>(multiFiles[0].second.size()) },
+                { 2, "deadbeef", "retry/missing.dat", true, 1234 },
+                { 3, hashOf(multiFiles[2].second), "retry/c_ok.dat", true, static_cast<long long>(multiFiles[2].second.size()) },
+            };
+            UpdateInstaller installer({ "127.0.0.1:18092" }, false, fastOptions);
+            std::vector<std::string> completed;
+            const bool result = installer.Install(files, 3, {}, {}, {}, {}, {}, &completed);
+
+            assert(result == false);
+            assert(completed.size() == 2);
+            assert(std::filesystem::exists("retry/a_ok.dat"));
+            assert(std::filesystem::exists("retry/c_ok.dat"));
+            assert(!std::filesystem::exists("retry/missing.dat"));
+        }
+
+        // ── Test 7: Cancellation (pause) stops immediately ──
+        {
+            std::vector<Arquivo> files = {
+                { 1, hashOf(multiFiles[3].second), "cancel/d.dat", true, static_cast<long long>(multiFiles[3].second.size()) },
+            };
+            UpdateInstaller installer({ "127.0.0.1:18092" }, false, fastOptions);
+            const bool result = installer.Install(files, 1, {}, {}, {}, []() { return true; });
+            assert(result == false);
+            assert(!std::filesystem::exists("cancel/d.dat"));
         }
     }
     catch (...)

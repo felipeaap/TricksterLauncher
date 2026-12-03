@@ -102,7 +102,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;OPENSSL_USE_STATIC_LIBS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_CONSOLE;OPENSSL_USE_STATIC_LIBS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalIncludeDirectories>$(ProjectDir)..\Libs\openssl\include;$(ProjectDir)..\Libs\nlohmann;$(ProjectDir)..\Source\NewLauncher;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
@@ -130,6 +130,7 @@
     <ClCompile Include="GameLauncherTests.cpp" />
     <ClCompile Include="ManifestManagerTests.cpp" />
     <ClCompile Include="UpdateInstallerTests.cpp" />
+    <ClCompile Include="AccountStoreTests.cpp" />
     <ClCompile Include="..\Source\NewLauncher\DownloadTelemetry.cpp" />
     <ClCompile Include="..\Source\NewLauncher\EndpointManager.cpp" />
     <ClCompile Include="..\Source\NewLauncher\ManifestManager.cpp" />
@@ -142,6 +143,7 @@
     <ClCompile Include="..\Source\NewLauncher\VersionManager.cpp" />
     <ClCompile Include="..\Source\NewLauncher\GameSettings.cpp" />
     <ClCompile Include="..\Source\NewLauncher\Language.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\AccountStore.cpp" />
     <ClCompile Include="..\Source\NewLauncher\AuthClient.cpp" />
     <ClCompile Include="..\Source\NewLauncher\Integrity.cpp" />
     <ClCompile Include="..\Source\NewLauncher\FileVerifier.cpp" />

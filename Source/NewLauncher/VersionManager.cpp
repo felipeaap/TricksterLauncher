@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <fstream>
+#define NOMINMAX
+#include <windows.h>
 
 int VersionManager::Load(const char* path, int defaultVersion)
 {
@@ -34,10 +36,25 @@ bool VersionManager::Save(int version, const char* path)
         std::filesystem::create_directories(parent, ec);
     }
 
-    std::ofstream file(targetPath, std::ios::trunc);
-    if (!file)
-        return false;
+    // Write to a temp file and atomically swap it in, so a crash or power loss
+    // never leaves an empty/corrupt version.dat behind.
+    const std::filesystem::path tempPath = targetPath.string() + ".tmp";
+    {
+        std::ofstream file(tempPath, std::ios::trunc);
+        if (!file)
+            return false;
 
-    file << version;
-    return file.good();
+        file << version;
+        file.flush();
+        if (!file.good())
+            return false;
+    }
+
+    if (!MoveFileExW(tempPath.wstring().c_str(), targetPath.wstring().c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        std::filesystem::remove(tempPath, ec);
+        return false;
+    }
+    return true;
 }

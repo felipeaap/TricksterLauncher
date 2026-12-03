@@ -8,6 +8,5 @@ public:
     int Run(HINSTANCE instance, int commandShow) const;
 
 private:
-    static bool RequiresAdmin(const wchar_t* folderPath);
-    static void RelaunchAsAdmin(const wchar_t* exePath);
+    static bool IsFolderWritable(const wchar_t* folderPath);
 };
