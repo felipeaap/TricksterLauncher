@@ -25,6 +25,19 @@ struct LauncherViewState
     ServerStatus serverStatus = ServerStatus::Unknown;
     std::string authErrorText;
     bool isAuthenticating = false;
+
+    // Detailed download progress (byte based, all workers combined)
+    long long bytesDone = 0;
+    long long bytesTotal = 0;
+    int filesDone = 0;
+    int filesTotal = 0;
+    double bytesPerSecond = 0.0;
+    double etaSeconds = -1.0;
+    bool isDownloading = false;
+    bool isPaused = false;
+    bool progressIndeterminate = false;
+    int retryCountdown = 0;       ///< Seconds until automatic retry after a network error (0 = none).
+    int runningClients = 0;       ///< Game clients started by this launcher still running.
 };
 
 /// Shared launcher state written by worker/presenter threads and read by the render thread.
@@ -59,6 +72,21 @@ namespace LauncherState
     extern std::mutex authErrorMutex;
     extern std::string authErrorText;
     extern std::atomic<bool> isAuthenticating;
+
+    extern std::atomic<long long> bytesDone;
+    extern std::atomic<long long> bytesTotal;
+    extern std::atomic<int> filesDone;
+    extern std::atomic<int> filesTotal;
+    extern std::atomic<double> bytesPerSecond;
+    extern std::atomic<double> etaSeconds;
+    extern std::atomic<bool> isDownloading;
+    extern std::atomic<bool> isPaused;
+    extern std::atomic<bool> progressIndeterminate;
+    extern std::atomic<int> retryCountdown;
+    extern std::atomic<int> runningClients;
+
+    /// Resets every progress field (call on each phase change).
+    void ResetProgress();
 
     /// Obtains a consistent snapshot for the view layer.
     LauncherViewState GetSnapshot();

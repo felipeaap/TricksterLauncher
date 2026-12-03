@@ -55,5 +55,12 @@
   "settings_lang_label": "ภาษาของตัวเปิดเกม",
   "status_online": "เซิร์ฟเวอร์เปิด",
   "status_maintenance": "ปิดปรับปรุง",
-  "status_unknown": "กำลังตรวจสอบ"
+  "status_unknown": "กำลังตรวจสอบ",
+  "launcher_folder_not_writable": "โฟลเดอร์เกมเป็นแบบอ่านอย่างเดียว จึงไม่สามารถติดตั้งอัปเดตได้\nกรุณาย้ายเกมไปยังโฟลเดอร์ของคุณ (เช่น C:\\Games\\Trickster) แทน Program Files",
+  "launcher_download_paused": "หยุดดาวน์โหลดชั่วคราว",
+  "launcher_download_cancelled": "ยกเลิกการดาวน์โหลดแล้ว กด ตรวจสอบไฟล์ เพื่อดาวน์โหลดต่อ",
+  "launcher_retry_in": "การเชื่อมต่อขาดหาย - กำลังลองใหม่ใน {s} วินาที...",
+  "launcher_pause": "หยุดชั่วคราว",
+  "launcher_resume": "ดาวน์โหลดต่อ",
+  "launcher_cancel": "ยกเลิก"
 }

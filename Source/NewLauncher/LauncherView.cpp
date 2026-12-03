@@ -1699,8 +1699,12 @@ void LauncherView::Render(
 
             // Progress bar 2: Total progress (Iconic Trickster Gauge with Gears, Ruler Scale & Drilling Mascot)
             ImGui::SetCursorPos(ImVec2(28, bottomCardY + 34));
+            // Unknown sizes: animated sweep instead of a misleading "100%".
+            const float totalShown = (state.isDownloading && state.progressIndeterminate)
+                ? fmodf(static_cast<float>(ImGui::GetTime()) * 0.35f, 1.0f)
+                : animTotalProgress_;
             RenderTricksterProgressBar(
-                animTotalProgress_,
+                totalShown,
                 ImVec2(348, 18),
                 true,
                 true,
@@ -1736,6 +1740,32 @@ void LauncherView::Render(
 
             if (fontBold_) ImGui::PushFont(fontBold_);
 
+            if (state.isDownloading)
+            {
+                // While downloading: Pause/Resume + Cancel replace Check/Options.
+                ImGui::SetCursorPos(ImVec2(28, btnY));
+                const std::string pauseLabel = lang::GetString(state.isPaused ? "launcher_resume" : "launcher_pause");
+                if (ModernButton("##btn_pause", pauseLabel.c_str(), ImVec2(btnW, btnH), modalActive, ButtonIcon::None))
+                {
+                    if (!modalActive)
+                    {
+                        if (state.isPaused && events.onResumeClicked)
+                            events.onResumeClicked();
+                        else if (!state.isPaused && events.onPauseClicked)
+                            events.onPauseClicked();
+                    }
+                }
+
+                ImGui::SetCursorPos(ImVec2(146, btnY));
+                if (ModernButton("##btn_cancel_dl", lang::GetString("launcher_cancel").c_str(),
+                                 ImVec2(btnW, btnH), modalActive, ButtonIcon::None))
+                {
+                    if (!modalActive && events.onCancelClicked)
+                        events.onCancelClicked();
+                }
+            }
+            else
+            {
             // Button: Check Files
             ImGui::SetCursorPos(ImVec2(28, btnY));
             const bool checkLocked = !state.isCheckEnabled || modalActive;
@@ -1766,6 +1796,7 @@ void LauncherView::Render(
                     if (events.onOptionClicked)
                         events.onOptionClicked();
                 }
+            }
             }
 
             // Button: Exit

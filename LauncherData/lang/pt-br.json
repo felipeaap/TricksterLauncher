@@ -55,5 +55,12 @@
   "settings_lang_label": "Idioma do Launcher",
   "status_online": "Servidor Online",
   "status_maintenance": "Manutenção",
-  "status_unknown": "Verificando..."
+  "status_unknown": "Verificando...",
+  "launcher_folder_not_writable": "A pasta do jogo é somente leitura, então as atualizações não podem ser instaladas.\nMova o jogo para uma pasta sua (por exemplo C:\\Jogos\\Trickster) em vez de Arquivos de Programas.",
+  "launcher_download_paused": "Download pausado",
+  "launcher_download_cancelled": "Download cancelado. Clique em VERIFICAR ARQUIVOS para retomar.",
+  "launcher_retry_in": "Conexão perdida - tentando novamente em {s}s...",
+  "launcher_pause": "PAUSAR",
+  "launcher_resume": "RETOMAR",
+  "launcher_cancel": "CANCELAR"
 }

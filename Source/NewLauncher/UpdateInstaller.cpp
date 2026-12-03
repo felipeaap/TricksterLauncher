@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
-#include <iostream>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -11,6 +11,162 @@
 #include "DownloadPolicy.h"
 #include "EndpointManager.h"
 #include "FileVerifier.h"
+#include "Logger.h"
+#include "ManifestManager.h"
+
+namespace
+{
+std::string FileNameOf(const std::string& path)
+{
+    const std::string::size_type separator = path.find_last_of("/\\");
+    return separator == std::string::npos ? path : path.substr(separator + 1);
+}
+
+/// Thread-safe aggregation of progress from all download workers.
+class ProgressTracker
+{
+public:
+    ProgressTracker(const std::vector<const Arquivo*>& files,
+                    UpdateInstaller::ProgressCallback legacy,
+                    UpdateInstaller::SpeedCallback speed,
+                    UpdateInstaller::DetailedProgressCallback detailed)
+        : files_(files)
+        , legacy_(std::move(legacy))
+        , speed_(std::move(speed))
+        , detailed_(std::move(detailed))
+        , current_(files.size(), 0)
+        , lastSeen_(files.size(), -1)
+    {
+        for (const auto* file : files_)
+            bytesTotal_ += (std::max)(0LL, file->FileSize);
+        sampleTime_ = std::chrono::steady_clock::now();
+    }
+
+    void OnBytes(size_t index, long long downloaded)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (lastSeen_[index] < 0)
+        {
+            // First report may include bytes resumed from a .part file:
+            // they count as done but not as network throughput.
+            lastSeen_[index] = downloaded;
+        }
+        else if (downloaded > lastSeen_[index])
+        {
+            networkBytes_ += downloaded - lastSeen_[index];
+            lastSeen_[index] = downloaded;
+        }
+        else
+        {
+            lastSeen_[index] = downloaded; // segment restarted
+        }
+
+        const long long size = files_[index]->FileSize;
+        current_[index] = size > 0 ? (std::min)(downloaded, size) : 0;
+        EmitLocked(false);
+    }
+
+    void OnFileDone(size_t index)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        completedBytes_ += (std::max)(0LL, files_[index]->FileSize);
+        current_[index] = 0;
+        lastSeen_[index] = -1;
+        ++filesDone_;
+        EmitLocked(true);
+    }
+
+    void OnFileFailed(size_t index)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        current_[index] = 0;
+        lastSeen_[index] = -1;
+        EmitLocked(true);
+    }
+
+    void Finish()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        filesDone_ = static_cast<int>(files_.size());
+        completedBytes_ = bytesTotal_;
+        std::fill(current_.begin(), current_.end(), 0);
+        maxFraction_ = 1.0f;
+        EmitLocked(true);
+    }
+
+private:
+    void EmitLocked(bool force)
+    {
+        const auto now = std::chrono::steady_clock::now();
+
+        // Throughput: exponential moving average sampled every 500 ms.
+        const double dt = std::chrono::duration<double>(now - sampleTime_).count();
+        if (dt >= 0.5)
+        {
+            const double instant = static_cast<double>(networkBytes_ - sampleBytes_) / dt;
+            emaSpeed_ = hasSpeed_ ? (0.3 * instant + 0.7 * emaSpeed_) : instant;
+            hasSpeed_ = true;
+            sampleBytes_ = networkBytes_;
+            sampleTime_ = now;
+        }
+
+        if (!force && now - lastEmit_ < std::chrono::milliseconds(33))
+            return;
+        lastEmit_ = now;
+
+        InstallProgress p;
+        p.filesTotal = static_cast<int>(files_.size());
+        p.filesDone = filesDone_;
+        p.bytesTotal = bytesTotal_;
+        p.bytesDone = completedBytes_;
+        for (long long c : current_)
+            p.bytesDone += c;
+        p.bytesDone = (std::min)(p.bytesDone, bytesTotal_);
+        p.sizeUnknown = (bytesTotal_ <= 0);
+
+        float fraction = p.sizeUnknown
+            ? (p.filesTotal > 0 ? static_cast<float>(p.filesDone) / static_cast<float>(p.filesTotal) : 1.0f)
+            : static_cast<float>(static_cast<double>(p.bytesDone) / static_cast<double>(bytesTotal_));
+        fraction = (std::clamp)(fraction, 0.0f, 1.0f);
+        maxFraction_ = (std::max)(maxFraction_, fraction); // never goes backwards
+        p.fraction = maxFraction_;
+
+        p.bytesPerSecond = emaSpeed_;
+        if (!p.sizeUnknown && emaSpeed_ > 1.0)
+            p.etaSeconds = static_cast<double>(bytesTotal_ - p.bytesDone) / emaSpeed_;
+
+        const float filesFraction = p.filesTotal > 0
+            ? static_cast<float>(p.filesDone) / static_cast<float>(p.filesTotal)
+            : 1.0f;
+
+        if (legacy_)
+            legacy_(filesFraction, p.fraction);
+        if (speed_ && hasSpeed_)
+            speed_(emaSpeed_);
+        if (detailed_)
+            detailed_(p);
+    }
+
+    const std::vector<const Arquivo*>& files_;
+    UpdateInstaller::ProgressCallback legacy_;
+    UpdateInstaller::SpeedCallback speed_;
+    UpdateInstaller::DetailedProgressCallback detailed_;
+
+    std::mutex mutex_;
+    std::vector<long long> current_;
+    std::vector<long long> lastSeen_;
+    long long bytesTotal_ = 0;
+    long long completedBytes_ = 0;
+    long long networkBytes_ = 0;
+    long long sampleBytes_ = 0;
+    int filesDone_ = 0;
+    float maxFraction_ = 0.0f;
+    double emaSpeed_ = 0.0;
+    bool hasSpeed_ = false;
+    std::chrono::steady_clock::time_point sampleTime_;
+    std::chrono::steady_clock::time_point lastEmit_{};
+};
+}
 
 UpdateInstaller::UpdateInstaller(std::vector<std::string> hosts,
                                  bool useSsl,
@@ -21,37 +177,39 @@ UpdateInstaller::UpdateInstaller(std::vector<std::string> hosts,
 {
 }
 
-#include "ManifestManager.h"
-
 bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
                               int updateCount,
                               ProgressCallback progress,
                               MessageCallback message,
                               SpeedCallback speed,
-                              CancelCallback cancelCheck) const
+                              CancelCallback cancelCheck,
+                              DetailedProgressCallback detailed,
+                              std::vector<std::string>* completedPaths) const
 {
     if (cancelCheck && cancelCheck())
         return false;
 
-    if (updateCount <= 0)
-    {
-        if (progress)
-            progress(1.0f, 1.0f);
-        return true;
-    }
-
     std::vector<const Arquivo*> filesToUpdate;
-    filesToUpdate.reserve(updateCount);
-    for (const auto& file : files)
+    if (updateCount > 0)
     {
-        if (file.ToUpdate)
-            filesToUpdate.push_back(&file);
+        filesToUpdate.reserve(static_cast<size_t>(updateCount));
+        for (const auto& file : files)
+        {
+            if (file.ToUpdate)
+                filesToUpdate.push_back(&file);
+        }
     }
 
     if (filesToUpdate.empty())
     {
         if (progress)
             progress(1.0f, 1.0f);
+        if (detailed)
+        {
+            InstallProgress done;
+            done.fraction = 1.0f;
+            detailed(done);
+        }
         return true;
     }
 
@@ -68,212 +226,147 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
             return false;
     }
 
-    const int totalFiles = static_cast<int>(filesToUpdate.size());
-    const int numWorkers = std::max(1, std::min({ totalFiles, options_.maxConnections, 4 }));
+    ProgressTracker tracker(filesToUpdate, progress, speed, detailed);
 
+    std::mutex resultMutex;
     std::vector<std::pair<std::string, std::string>> successfulDownloads;
     successfulDownloads.reserve(filesToUpdate.size());
 
-    if (numWorkers <= 1 || totalFiles <= 1)
+    std::vector<size_t> pending(filesToUpdate.size());
+    for (size_t i = 0; i < pending.size(); ++i)
+        pending[i] = i;
+
+    for (int round = 0; round <= kRetryRounds && !pending.empty(); ++round)
     {
-        for (int i = 0; i < totalFiles; ++i)
+        if (cancelCheck && cancelCheck())
+            break;
+
+        if (round > 0)
         {
-            if (cancelCheck && cancelCheck())
-                return false;
-
-            const auto* file = filesToUpdate[i];
-            std::string remotePath = file->FilePath;
-            std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
-
-            if (message)
-            {
-                const std::string::size_type separator = file->FilePath.find_last_of("/\\");
-                message(separator == std::string::npos
-                    ? file->FilePath
-                    : file->FilePath.substr(separator + 1));
-            }
-
-            if (!DownloadOne(remotePath, file->FilePath, file->FileSize, file->FileHash,
-                             i + 1, totalFiles, progress, speed, 1, cancelCheck))
-                return false;
-
-            successfulDownloads.emplace_back(file->FilePath, file->FileHash);
-        }
-
-        FileVerifier::RecordInCacheBatch(successfulDownloads);
-
-        if (progress)
-            progress(1.0f, 1.0f);
-        return true;
-    }
-
-    // Concurrent multi-file download pool
-    std::atomic<size_t> nextFileIndex{ 0 };
-    std::atomic<size_t> completedFiles{ 0 };
-    std::atomic<bool> failed{ false };
-    std::mutex callbackMutex;
-    std::mutex cacheMutex;
-    std::vector<float> workerProgress(numWorkers, 0.0f);
-
-    std::vector<std::thread> workers;
-    workers.reserve(numWorkers);
-
-    for (int w = 0; w < numWorkers; ++w)
-    {
-        workers.emplace_back([&, workerId = w]()
-        {
-            while (!failed.load(std::memory_order_relaxed))
+            Logger::LogError("UpdateInstaller: retrying " + std::to_string(pending.size()) +
+                             " failed file(s), round " + std::to_string(round));
+            // Give a flaky connection a moment to recover before retrying
+            // (5 s, 10 s with the default 1 s retry base).
+            const auto waitUntil = std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(static_cast<long long>(options_.retryDelayMilliseconds) * 5 * round);
+            while (std::chrono::steady_clock::now() < waitUntil)
             {
                 if (cancelCheck && cancelCheck())
-                {
-                    failed.store(true, std::memory_order_relaxed);
                     break;
-                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
 
-                const size_t index = nextFileIndex.fetch_add(1, std::memory_order_relaxed);
-                if (index >= filesToUpdate.size())
-                    break;
+        const int maxWorkers = round == 0 ? 4 : 1;
+        const int numWorkers = std::max(1, std::min({ static_cast<int>(pending.size()), options_.maxConnections, maxWorkers }));
 
-                const auto* file = filesToUpdate[index];
-                std::string remotePath = file->FilePath;
-                std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
+        std::atomic<size_t> nextIndex{ 0 };
+        std::vector<size_t> failedThisRound;
+
+        auto workerFn = [&]()
+        {
+            while (true)
+            {
+                if (cancelCheck && cancelCheck())
+                    return;
+
+                const size_t slot = nextIndex.fetch_add(1, std::memory_order_relaxed);
+                if (slot >= pending.size())
+                    return;
+
+                const size_t index = pending[slot];
+                const Arquivo* file = filesToUpdate[index];
 
                 if (message)
                 {
-                    const std::string::size_type separator = file->FilePath.find_last_of("/\\");
-                    const std::string fileName = (separator == std::string::npos)
-                        ? file->FilePath
-                        : file->FilePath.substr(separator + 1);
-                    std::lock_guard<std::mutex> lock(callbackMutex);
-                    message(fileName);
+                    std::lock_guard<std::mutex> lock(resultMutex);
+                    message(FileNameOf(file->FilePath));
                 }
-
-                auto fileProgressCallback = [&](float fileProgress, float)
-                {
-                    std::lock_guard<std::mutex> lock(callbackMutex);
-                    workerProgress[workerId] = fileProgress;
-                    if (progress)
-                    {
-                        const float maxWorkerProg = *std::max_element(workerProgress.begin(), workerProgress.end());
-                        const float overall = std::min(
-                            (static_cast<float>(completedFiles.load(std::memory_order_relaxed)) + fileProgress) /
-                            static_cast<float>(totalFiles), 1.0f);
-                        progress(maxWorkerProg, overall);
-                    }
-                };
-
-                auto fileSpeedCallback = [&](double bytesPerSecond)
-                {
-                    std::lock_guard<std::mutex> lock(callbackMutex);
-                    if (speed)
-                        speed(bytesPerSecond);
-                };
 
                 const bool ok = DownloadOne(
-                    remotePath,
-                    file->FilePath,
-                    file->FileSize,
-                    file->FileHash,
-                    static_cast<int>(index + 1),
-                    totalFiles,
-                    fileProgressCallback,
-                    fileSpeedCallback,
+                    *file,
                     numWorkers,
+                    [&tracker, index](long long downloaded, long long)
+                    {
+                        tracker.OnBytes(index, downloaded);
+                    },
                     cancelCheck);
 
-                if (!ok)
+                if (ok)
                 {
-                    failed.store(true, std::memory_order_relaxed);
-                    break;
-                }
-
-                {
-                    std::lock_guard<std::mutex> lock(cacheMutex);
+                    tracker.OnFileDone(index);
+                    std::lock_guard<std::mutex> lock(resultMutex);
                     successfulDownloads.emplace_back(file->FilePath, file->FileHash);
+                    if (completedPaths)
+                        completedPaths->push_back(file->FilePath);
                 }
-
-                completedFiles.fetch_add(1, std::memory_order_relaxed);
-
+                else
                 {
-                    std::lock_guard<std::mutex> lock(callbackMutex);
-                    workerProgress[workerId] = 0.0f;
-                    if (progress)
-                    {
-                        const float overall = std::min(
-                            static_cast<float>(completedFiles.load(std::memory_order_relaxed)) /
-                            static_cast<float>(totalFiles), 1.0f);
-                        progress(1.0f, overall);
-                    }
+                    tracker.OnFileFailed(index);
+                    std::lock_guard<std::mutex> lock(resultMutex);
+                    failedThisRound.push_back(index);
                 }
             }
-        });
-    }
+        };
 
-    for (auto& worker : workers)
-    {
-        if (worker.joinable())
-            worker.join();
+        if (numWorkers <= 1)
+        {
+            workerFn();
+        }
+        else
+        {
+            std::vector<std::thread> workers;
+            workers.reserve(static_cast<size_t>(numWorkers));
+            for (int w = 0; w < numWorkers; ++w)
+                workers.emplace_back(workerFn);
+            for (auto& worker : workers)
+                worker.join();
+        }
+
+        // Files never started (cancelled mid-round) stay pending too.
+        std::vector<size_t> stillPending = failedThisRound;
+        for (size_t slot = nextIndex.load(); slot < pending.size(); ++slot)
+            stillPending.push_back(pending[slot]);
+        pending = std::move(stillPending);
     }
 
     if (!successfulDownloads.empty())
-    {
         FileVerifier::RecordInCacheBatch(successfulDownloads);
-    }
 
-    if (failed.load(std::memory_order_relaxed) || (cancelCheck && cancelCheck()))
+    if (!pending.empty() || (cancelCheck && cancelCheck()))
         return false;
 
-    if (progress)
-        progress(1.0f, 1.0f);
+    tracker.Finish();
     return true;
 }
 
-bool UpdateInstaller::DownloadOne(const std::string& remotePath,
-                                  const std::string& localPath,
-                                  long long fileSize,
-                                  const std::string& expectedHash,
-                                  int fileIndex,
-                                  int totalFiles,
-                                  const ProgressCallback& progress,
-                                  const SpeedCallback& speed,
+bool UpdateInstaller::DownloadOne(const Arquivo& file,
                                   int numWorkers,
-                                  CancelCallback cancelCheck) const
+                                  const DownloadManager::ProgressCallback& progress,
+                                  const CancelCallback& cancelCheck) const
 {
-    DownloadManager::Options effective = options_;
-    const auto policy = download_policy::ForSize(
-        fileSize,
-        1,
-        options_.maxConnections);
+    std::string remotePath = file.FilePath;
+    std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
 
-    if (fileSize > 0)
+    DownloadManager::Options effective = options_;
+    const auto policy = download_policy::ForSize(file.FileSize, 1, options_.maxConnections);
+
+    if (file.FileSize > 0)
     {
         effective.maxConnections = (numWorkers > 1) ? 1 : policy.connections;
         effective.segmentSizeBytes = policy.segmentSizeBytes;
         effective.multiConnectionThresholdBytes =
-            std::min(options_.multiConnectionThresholdBytes,
-                     std::max(1LL, fileSize));
+            std::min(options_.multiConnectionThresholdBytes, std::max(1LL, file.FileSize));
     }
 
     EndpointManager endpoints(hosts_, useSsl_, effective);
     return endpoints.Download(
         remotePath,
-        localPath,
-        [&](long long downloaded, long long contentLength)
-        {
-            const float fileProgress = contentLength > 0
-                ? std::min(static_cast<float>(downloaded) / static_cast<float>(contentLength), 1.0f)
-                : 1.0f;
-            const float totalProgress = totalFiles > 0
-                ? std::min((static_cast<float>(fileIndex - 1) + fileProgress) /
-                           static_cast<float>(totalFiles), 1.0f)
-                : 1.0f;
-
-            if (progress)
-                progress(fileProgress, totalProgress);
-        },
-        speed,
-        expectedHash,
-        fileSize,
+        file.FilePath,
+        progress,
+        {},
+        file.FileHash,
+        file.FileSize,
         cancelCheck);
 }
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -35,13 +37,18 @@ public:
     void OnOption() noexcept;
     void OnExit() noexcept;
     void OnOpenLink(const std::string& url) noexcept;
+    void OnPause() noexcept;
+    void OnResume() noexcept;
+    void OnCancelDownload() noexcept;
 
 private:
     std::vector<std::string> GetEndpoints() const;
     bool FetchFromCDN(const std::string& path, std::string& outBody) const;
     std::string FetchFromCDN(const std::string& path) const;
     void CheckUpdatesAsync(bool isFullCheck);
-    bool RunInstaller(const std::vector<Arquivo>& files, int pendingUpdateCount);
+    bool RunInstaller(std::vector<Arquivo>& files, int pendingUpdateCount);
+    bool WaitWhilePaused();
+    bool WaitBeforeRetry(int seconds);
     bool LaunchGame(const std::string& account = "", const std::string& password = "");
     void RunSelfUpdate(const std::string& manifestBody, bool legacyFetched, std::string legacyHash);
     std::filesystem::path GetGamePath() const;
@@ -51,6 +58,10 @@ private:
     std::atomic<bool> isRunning_{ false };
     std::atomic<bool> isMaintenance_{ false };
     std::atomic<bool> cancelRequested_{ false };
+    std::atomic<bool> pauseRequested_{ false };
+    std::atomic<bool> downloadCancelled_{ false };
+    std::mutex pauseMutex_;
+    std::condition_variable pauseCv_;
     bool isVerifying_ = false;
     std::atomic<bool> shouldClose_{ false };
 

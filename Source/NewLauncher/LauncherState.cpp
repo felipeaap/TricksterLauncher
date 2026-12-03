@@ -18,6 +18,34 @@ namespace LauncherState
     std::string authErrorText;
     std::atomic<bool> isAuthenticating{ false };
 
+    std::atomic<long long> bytesDone{ 0 };
+    std::atomic<long long> bytesTotal{ 0 };
+    std::atomic<int> filesDone{ 0 };
+    std::atomic<int> filesTotal{ 0 };
+    std::atomic<double> bytesPerSecond{ 0.0 };
+    std::atomic<double> etaSeconds{ -1.0 };
+    std::atomic<bool> isDownloading{ false };
+    std::atomic<bool> isPaused{ false };
+    std::atomic<bool> progressIndeterminate{ false };
+    std::atomic<int> retryCountdown{ 0 };
+    std::atomic<int> runningClients{ 0 };
+
+    void ResetProgress()
+    {
+        fileProgress.store(0.0f, std::memory_order_relaxed);
+        totalProgress.store(0.0f, std::memory_order_relaxed);
+        bytesDone.store(0, std::memory_order_relaxed);
+        bytesTotal.store(0, std::memory_order_relaxed);
+        filesDone.store(0, std::memory_order_relaxed);
+        filesTotal.store(0, std::memory_order_relaxed);
+        bytesPerSecond.store(0.0, std::memory_order_relaxed);
+        etaSeconds.store(-1.0, std::memory_order_relaxed);
+        progressIndeterminate.store(false, std::memory_order_relaxed);
+        retryCountdown.store(0, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(speedStringMutex);
+        speedString.clear();
+    }
+
     LauncherViewState GetSnapshot()
     {
         LauncherViewState state;
@@ -45,6 +73,18 @@ namespace LauncherState
             std::lock_guard<std::mutex> lock(authErrorMutex);
             state.authErrorText = authErrorText;
         }
+
+        state.bytesDone = bytesDone.load(std::memory_order_relaxed);
+        state.bytesTotal = bytesTotal.load(std::memory_order_relaxed);
+        state.filesDone = filesDone.load(std::memory_order_relaxed);
+        state.filesTotal = filesTotal.load(std::memory_order_relaxed);
+        state.bytesPerSecond = bytesPerSecond.load(std::memory_order_relaxed);
+        state.etaSeconds = etaSeconds.load(std::memory_order_relaxed);
+        state.isDownloading = isDownloading.load(std::memory_order_relaxed);
+        state.isPaused = isPaused.load(std::memory_order_relaxed);
+        state.progressIndeterminate = progressIndeterminate.load(std::memory_order_relaxed);
+        state.retryCountdown = retryCountdown.load(std::memory_order_relaxed);
+        state.runningClients = runningClients.load(std::memory_order_relaxed);
 
         return state;
     }

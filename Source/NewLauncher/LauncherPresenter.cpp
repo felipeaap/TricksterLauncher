@@ -97,7 +97,11 @@ void LauncherPresenter::Update() noexcept
 void LauncherPresenter::Shutdown() noexcept
 {
     cancelRequested_.store(true, std::memory_order_release);
-    isRunning_.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(pauseMutex_);
+        pauseRequested_.store(false, std::memory_order_release);
+    }
+    pauseCv_.notify_all();
     if (workerThread_.joinable())
     {
         workerThread_.join();
@@ -126,6 +130,9 @@ LauncherViewEvents LauncherPresenter::CreateViewEvents() noexcept
     events.onOptionClicked = [this]() { OnOption(); };
     events.onExitClicked = [this]() { OnExit(); };
     events.onLinkClicked = [this](const std::string& url) { OnOpenLink(url); };
+    events.onPauseClicked = [this]() { OnPause(); };
+    events.onResumeClicked = [this]() { OnResume(); };
+    events.onCancelClicked = [this]() { OnCancelDownload(); };
     return events;
 }
 
@@ -259,6 +266,36 @@ void LauncherPresenter::OnCheckFiles() noexcept
     CheckUpdatesAsync(true);
 }
 
+void LauncherPresenter::OnPause() noexcept
+{
+    if (!LauncherState::isDownloading.load(std::memory_order_acquire))
+        return;
+    pauseRequested_.store(true, std::memory_order_release);
+}
+
+void LauncherPresenter::OnResume() noexcept
+{
+    {
+        std::lock_guard<std::mutex> lock(pauseMutex_);
+        pauseRequested_.store(false, std::memory_order_release);
+    }
+    pauseCv_.notify_all();
+}
+
+void LauncherPresenter::OnCancelDownload() noexcept
+{
+    if (!LauncherState::isDownloading.load(std::memory_order_acquire))
+        return;
+    // Stops the current run; partial .part files are kept so the next
+    // "Check Files" (or the next start) resumes where it stopped.
+    downloadCancelled_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(pauseMutex_);
+        pauseRequested_.store(false, std::memory_order_release);
+    }
+    pauseCv_.notify_all();
+}
+
 void LauncherPresenter::OnOption() noexcept
 {
     Logger::Log("LauncherPresenter: Options clicked -> Native GameSettings modal opened.");
@@ -387,6 +424,9 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
     isWorkerDone_.store(false, std::memory_order_release);
     isRunning_.store(true, std::memory_order_release);
     cancelRequested_.store(false, std::memory_order_release);
+    pauseRequested_.store(false, std::memory_order_release);
+    downloadCancelled_.store(false, std::memory_order_release);
+    LauncherState::ResetProgress();
 
     workerThread_ = std::thread([this, isFullCheck]()
     {
@@ -485,6 +525,7 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
                     LauncherState::totalProgress.store(totalProgress, std::memory_order_relaxed);
                 });
 
+            LauncherState::ResetProgress();
             localVersion_ = VersionManager::Load();
 
             coordinator.Check(
@@ -528,15 +569,6 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
             {
                 VersionManager::Save(currentVersion_);
             }
-            else
-            {
-                std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                if (LauncherState::fileString.find("complete") == std::string::npos &&
-                    LauncherState::fileString.find("Complete") == std::string::npos)
-                {
-                    LauncherState::fileString = lang::GetString("launcher_update_download_fail");
-                }
-            }
         }
         catch (const std::exception& ex)
         {
@@ -553,58 +585,266 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
     });
 }
 
-bool LauncherPresenter::RunInstaller(const std::vector<Arquivo>& files, int pendingUpdateCount)
+namespace
 {
-    LauncherState::totalProgress.store(0.0f, std::memory_order_relaxed);
+std::string FormatBytes(double bytes)
+{
+    const char* units[] = { "B", "KB", "MB", "GB", "TB" };
+    int unit = 0;
+    while (bytes >= 1024.0 && unit < 4)
+    {
+        bytes /= 1024.0;
+        ++unit;
+    }
+    char buffer[32]{};
+    std::snprintf(buffer, sizeof(buffer), unit == 0 ? "%.0f %s" : "%.1f %s", bytes, units[unit]);
+    return buffer;
+}
+
+std::string FormatEta(double seconds)
+{
+    if (seconds < 0.0)
+        return {};
+    const long long s = static_cast<long long>(seconds + 0.5);
+    char buffer[32]{};
+    if (s >= 3600)
+        std::snprintf(buffer, sizeof(buffer), "%lldh %02lldm", s / 3600, (s % 3600) / 60);
+    else if (s >= 60)
+        std::snprintf(buffer, sizeof(buffer), "%lldm %02llds", s / 60, s % 60);
+    else
+        std::snprintf(buffer, sizeof(buffer), "%llds", s);
+    return buffer;
+}
+}
+
+bool LauncherPresenter::WaitWhilePaused()
+{
+    if (!pauseRequested_.load(std::memory_order_acquire))
+        return true;
+
+    LauncherState::isPaused.store(true, std::memory_order_release);
+    LauncherState::SetStatus(lang::GetString("launcher_download_paused"));
+    LauncherState::bytesPerSecond.store(0.0, std::memory_order_relaxed);
+    LauncherState::etaSeconds.store(-1.0, std::memory_order_relaxed);
+
+    std::unique_lock<std::mutex> lock(pauseMutex_);
+    pauseCv_.wait(lock, [this]()
+    {
+        return !pauseRequested_.load(std::memory_order_acquire) ||
+               cancelRequested_.load(std::memory_order_acquire) ||
+               downloadCancelled_.load(std::memory_order_acquire);
+    });
+    lock.unlock();
+
+    LauncherState::isPaused.store(false, std::memory_order_release);
+    return !cancelRequested_.load(std::memory_order_acquire) &&
+           !downloadCancelled_.load(std::memory_order_acquire);
+}
+
+bool LauncherPresenter::WaitBeforeRetry(int seconds)
+{
+    for (int remaining = seconds; remaining > 0; --remaining)
+    {
+        LauncherState::retryCountdown.store(remaining, std::memory_order_relaxed);
+        {
+            // Translations use a "{s}" placeholder (never a printf format string).
+            std::string text = lang::GetString("launcher_retry_in");
+            const auto pos = text.find("{s}");
+            if (pos != std::string::npos)
+                text.replace(pos, 3, std::to_string(remaining));
+            else
+                text += " (" + std::to_string(remaining) + "s)";
+            LauncherState::SetStatus(text);
+        }
+
+        std::unique_lock<std::mutex> lock(pauseMutex_);
+        pauseCv_.wait_for(lock, std::chrono::seconds(1), [this]()
+        {
+            return cancelRequested_.load(std::memory_order_acquire) ||
+                   downloadCancelled_.load(std::memory_order_acquire);
+        });
+        lock.unlock();
+
+        if (cancelRequested_.load(std::memory_order_acquire) ||
+            downloadCancelled_.load(std::memory_order_acquire))
+        {
+            LauncherState::retryCountdown.store(0, std::memory_order_relaxed);
+            return false;
+        }
+
+        if (pauseRequested_.load(std::memory_order_acquire))
+        {
+            LauncherState::retryCountdown.store(0, std::memory_order_relaxed);
+            return WaitWhilePaused();
+        }
+    }
+    LauncherState::retryCountdown.store(0, std::memory_order_relaxed);
+    return true;
+}
+
+bool LauncherPresenter::RunInstaller(std::vector<Arquivo>& files, int pendingUpdateCount)
+{
+    LauncherState::ResetProgress();
+    if (pendingUpdateCount <= 0)
+    {
+        LauncherState::SetProgress(1.0f, 1.0f);
+        LauncherState::SetStatus(isMaintenance_
+            ? lang::GetString("launcher_worker_maintenance")
+            : lang::GetString("launcher_worker_complete"));
+        return true;
+    }
+
+    // Totals for the whole run (stay fixed across pause / retry rounds).
+    long long runBytesTotal = 0;
+    int runFilesTotal = 0;
+    for (const auto& f : files)
+    {
+        if (f.ToUpdate)
+        {
+            runBytesTotal += (std::max)(0LL, f.FileSize);
+            ++runFilesTotal;
+        }
+    }
+
+    LauncherState::isDownloading.store(true, std::memory_order_release);
+    LauncherState::bytesTotal.store(runBytesTotal, std::memory_order_relaxed);
+    LauncherState::filesTotal.store(runFilesTotal, std::memory_order_relaxed);
+    LauncherState::progressIndeterminate.store(runBytesTotal <= 0, std::memory_order_relaxed);
+
+    constexpr int kMaxNetworkRetries = 10;
+    int networkRetries = 0;
+    long long carriedBytes = 0;   // bytes of files finished in previous rounds
+    int carriedFiles = 0;
+    float lastFraction = 0.0f;
+    bool success = false;
 
     UpdateInstaller installer(GetEndpoints(), config::IsCDNUsingSSL);
-    const bool result = installer.Install(
-        files,
-        pendingUpdateCount,
-        [](float fileProgress, float totalProgress)
+
+    while (true)
+    {
+        int remaining = 0;
+        for (const auto& f : files)
+            remaining += f.ToUpdate ? 1 : 0;
+        if (remaining == 0)
         {
-            LauncherState::fileProgress.store(fileProgress, std::memory_order_relaxed);
-            LauncherState::totalProgress.store(totalProgress, std::memory_order_relaxed);
-        },
-        [](const std::string& fileName)
-        {
-            std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-            LauncherState::fileString = lang::GetString("launcher_worker_downloading") + ": " + fileName;
-        },
-        [](double bytesPerSecond)
-        {
-            double speed = bytesPerSecond;
-            const char* units[] = { "B/s", "KB/s", "MB/s", "GB/s", "TB/s" };
-            int unit = 0;
-            while (speed >= 1024.0 && unit < 4)
+            success = true;
+            break;
+        }
+
+        std::vector<std::string> completed;
+        const bool ok = installer.Install(
+            files,
+            remaining,
+            {},
+            [](const std::string& fileName)
             {
-                speed /= 1024.0;
-                ++unit;
+                LauncherState::SetStatus(lang::GetString("launcher_worker_downloading") + ": " + fileName);
+            },
+            {},
+            [this]()
+            {
+                return cancelRequested_.load(std::memory_order_acquire) ||
+                       pauseRequested_.load(std::memory_order_acquire) ||
+                       downloadCancelled_.load(std::memory_order_acquire);
+            },
+            [&](const InstallProgress& p)
+            {
+                const long long bytesDone = carriedBytes + p.bytesDone;
+                const int filesDone = carriedFiles + p.filesDone;
+                float fraction = runBytesTotal > 0
+                    ? static_cast<float>(static_cast<double>(bytesDone) / static_cast<double>(runBytesTotal))
+                    : (runFilesTotal > 0 ? static_cast<float>(filesDone) / static_cast<float>(runFilesTotal) : 1.0f);
+                fraction = (std::clamp)(fraction, 0.0f, 1.0f);
+                lastFraction = (std::max)(lastFraction, fraction);
+
+                LauncherState::bytesDone.store(bytesDone, std::memory_order_relaxed);
+                LauncherState::filesDone.store(filesDone, std::memory_order_relaxed);
+                LauncherState::bytesPerSecond.store(p.bytesPerSecond, std::memory_order_relaxed);
+                const double eta = (runBytesTotal > 0 && p.bytesPerSecond > 1.0)
+                    ? static_cast<double>(runBytesTotal - bytesDone) / p.bytesPerSecond
+                    : -1.0;
+                LauncherState::etaSeconds.store(eta, std::memory_order_relaxed);
+                LauncherState::fileProgress.store(
+                    runFilesTotal > 0 ? static_cast<float>(filesDone) / static_cast<float>(runFilesTotal) : 1.0f,
+                    std::memory_order_relaxed);
+                LauncherState::totalProgress.store(lastFraction, std::memory_order_relaxed);
+
+                std::string text = runBytesTotal > 0
+                    ? FormatBytes(static_cast<double>(bytesDone)) + " / " + FormatBytes(static_cast<double>(runBytesTotal))
+                    : std::to_string(filesDone) + " / " + std::to_string(runFilesTotal);
+                if (p.bytesPerSecond > 0.0)
+                    text += "  |  " + FormatBytes(p.bytesPerSecond) + "/s";
+                if (eta >= 0.0)
+                    text += "  |  " + FormatEta(eta);
+                LauncherState::SetSpeed(text);
+            },
+            &completed);
+
+        // Remember finished files so the next round only downloads the rest.
+        for (const auto& path : completed)
+        {
+            for (auto& f : files)
+            {
+                if (f.ToUpdate && f.FilePath == path)
+                {
+                    f.ToUpdate = false;
+                    carriedBytes += (std::max)(0LL, f.FileSize);
+                    ++carriedFiles;
+                    break;
+                }
             }
+        }
 
-            char buffer[64]{};
-            std::snprintf(buffer, sizeof(buffer), "%.2f %s", speed, units[unit]);
-            std::lock_guard<std::mutex> lock(LauncherState::speedStringMutex);
-            LauncherState::speedString = buffer;
-        },
-        [this]() { return cancelRequested_.load(std::memory_order_acquire); });
+        if (ok)
+        {
+            success = true;
+            break;
+        }
 
-    {
-        std::lock_guard<std::mutex> lock(LauncherState::speedStringMutex);
-        LauncherState::speedString.clear();
+        if (cancelRequested_.load(std::memory_order_acquire) ||
+            downloadCancelled_.load(std::memory_order_acquire))
+            break;
+
+        if (pauseRequested_.load(std::memory_order_acquire))
+        {
+            if (!WaitWhilePaused())
+                break;
+            networkRetries = 0;
+            continue;
+        }
+
+        if (!completed.empty())
+            networkRetries = 0; // still making progress on a flaky link
+
+        if (++networkRetries > kMaxNetworkRetries)
+            break;
+
+        Logger::LogError("RunInstaller: install round failed, automatic retry " + std::to_string(networkRetries));
+        if (!WaitBeforeRetry((std::min)(5 * networkRetries, 30)))
+            break;
     }
 
-    if (!result)
+    LauncherState::isDownloading.store(false, std::memory_order_release);
+    LauncherState::isPaused.store(false, std::memory_order_release);
+    LauncherState::retryCountdown.store(0, std::memory_order_relaxed);
+
+    if (!success)
+    {
+        LauncherState::bytesPerSecond.store(0.0, std::memory_order_relaxed);
+        LauncherState::etaSeconds.store(-1.0, std::memory_order_relaxed);
+        LauncherState::SetSpeed("");
+        LauncherState::SetStatus(downloadCancelled_.load(std::memory_order_acquire)
+            ? lang::GetString("launcher_download_cancelled")
+            : lang::GetString("launcher_update_download_fail"));
         return false;
-
-    LauncherState::fileProgress.store(1.0f, std::memory_order_relaxed);
-    LauncherState::totalProgress.store(1.0f, std::memory_order_relaxed);
-    {
-        std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-        LauncherState::fileString = isMaintenance_
-            ? lang::GetString("launcher_worker_maintenance")
-            : lang::GetString("launcher_worker_complete");
     }
 
+    LauncherState::SetProgress(1.0f, 1.0f);
+    LauncherState::bytesDone.store(runBytesTotal, std::memory_order_relaxed);
+    LauncherState::filesDone.store(runFilesTotal, std::memory_order_relaxed);
+    LauncherState::SetSpeed("");
+    LauncherState::SetStatus(isMaintenance_
+        ? lang::GetString("launcher_worker_maintenance")
+        : lang::GetString("launcher_worker_complete"));
     return true;
 }

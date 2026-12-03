@@ -33,6 +33,9 @@ struct LauncherViewEvents
     std::function<void(const std::string& account, const std::string& password, bool saveAccount, bool multiClient)> onConnectClicked;
     std::function<void(const std::string& account)> onAccountRemoved;
     std::function<void(bool multiClient)> onMultiClientToggled;
+    std::function<void()> onPauseClicked;
+    std::function<void()> onResumeClicked;
+    std::function<void()> onCancelClicked;
 };
 
 class LauncherView

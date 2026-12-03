@@ -137,8 +137,8 @@ void RunConfigTests()
         assert(loaded == true);
         assert(lang::GetString("launcher_game_start") == "INICIAR JOGO");
         assert(lang::GetString("launcher_options") == "OPÇÕES");
-        // Fallback for unprovided key
-        assert(lang::GetString("launcher_exit") == "EXIT");
+        // Key missing from the JSON falls back to the built-in pt-br table
+        assert(lang::GetString("launcher_exit") == "SAIR");
 
         // Reset back to en-us
         lang::Load(tmpDir.wstring(), "en-us");
