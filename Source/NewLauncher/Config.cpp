@@ -16,14 +16,14 @@ namespace config
     std::string GameExecName            = "Trickster/trickster.bin";
     std::string Region                  = "thailand";
     std::string Language                = "en-us";
-    bool IsCDNUsingSSL                  = false;
+    bool IsCDNUsingSSL                  = true;   // secure by default
     std::string AuthEndpointURL         = "";
     std::string AuthToken               = "";
     std::string SavedAccount            = "";
     std::vector<std::string> SavedAccounts = {};
     bool RememberAccount                = true;
     bool MultiClient                    = false;
-    bool ManifestRequireSignature       = false;
+    bool ManifestRequireSignature       = true;   // secure by default
     std::string ManifestPublicKeyPem    = {};
     std::vector<std::string> PinnedCertificateHashes = {};
 

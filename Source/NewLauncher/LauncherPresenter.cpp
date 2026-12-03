@@ -15,6 +15,7 @@
 #include "Language.h"
 #include "LauncherState.h"
 #include "LauncherUpdater.h"
+#include "ManifestManager.h"
 #include "Logger.h"
 #include "UpdateCoordinator.h"
 #include "UpdateInstaller.h"
@@ -329,52 +330,47 @@ bool LauncherPresenter::LaunchGame(const std::string& account, const std::string
     return false;
 }
 
-void LauncherPresenter::CheckSelfUpdate()
+void LauncherPresenter::RunSelfUpdate(const std::string& manifestBody,
+                                      bool legacyFetched,
+                                      std::string legacyHash)
 {
-    const std::string launcherName = "Splash.exe";
-
     wchar_t exePath[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     const std::filesystem::path launcherPath(exePath);
-    const std::string currentExe = launcherPath.string();
 
     // Clean leftover backup/temp files from previous updater runs
     std::error_code ec;
+    const std::string exeName = launcherPath.filename().string();
     const std::filesystem::path downloadsDir = launcherPath.parent_path() / "LauncherData" / "downloads";
-    if (std::filesystem::exists(downloadsDir, ec))
+    for (const char* suffix : { ".new", ".new.part", ".new.part.meta", ".backup", ".bak" })
     {
-        std::filesystem::remove(downloadsDir / (launcherName + ".new"), ec); ec.clear();
-        std::filesystem::remove(downloadsDir / (launcherName + ".new.part"), ec); ec.clear();
-        std::filesystem::remove(downloadsDir / (launcherName + ".new.part.meta"), ec); ec.clear();
-        std::filesystem::remove(downloadsDir / (launcherName + ".backup"), ec); ec.clear();
-        std::filesystem::remove(downloadsDir / (launcherName + ".bak"), ec); ec.clear();
+        std::filesystem::remove(downloadsDir / (exeName + suffix), ec);
+        ec.clear();
     }
-    std::filesystem::remove(launcherPath.string() + ".backup", ec); ec.clear();
-    std::filesystem::remove(launcherPath.string() + ".bak", ec);    ec.clear();
-    std::filesystem::remove(launcherPath.string() + ".new.part", ec); ec.clear();
-    std::filesystem::remove(launcherPath.string() + ".new.part.meta", ec); ec.clear();
+
+    // Preferred: launcher hash comes from the signed manifest.
+    std::string remoteHash;
+    std::string remotePath;
+    LauncherEntry entry;
+    if (ManifestManager::ParseLauncherEntry(manifestBody, entry))
+    {
+        remoteHash = entry.Hash;
+        remotePath = "/" + entry.Path;
+    }
+    else if (!config::ManifestRequireSignature && legacyFetched)
+    {
+        // Legacy fallback (unsigned launcher.txt) only when signatures are not enforced.
+        legacyHash.erase(legacyHash.find_last_not_of(" \n\r\t") + 1);
+        legacyHash.erase(0, legacyHash.find_first_not_of(" \n\r\t"));
+        remoteHash = legacyHash;
+        remotePath = "Splash.exe";
+    }
+
+    if (remoteHash.empty())
+        return;
 
     LauncherUpdater updater(GetEndpoints(), config::IsCDNUsingSSL);
-    std::string remoteLauncherHash;
-    if (FetchFromCDN("/launcher.txt", remoteLauncherHash))
-    {
-        if (LauncherState::serverStatus.load(std::memory_order_relaxed) == ServerStatus::Unknown &&
-            !isMaintenance_.load(std::memory_order_acquire))
-        {
-            LauncherState::SetServerStatus(ServerStatus::Online);
-            std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-            LauncherState::fileString = lang::GetString("launcher_checking");
-        }
-
-        if (!remoteLauncherHash.empty())
-        {
-            updater.Update(
-                launcherPath,
-                remoteLauncherHash,
-                launcherName,
-                currentExe);
-        }
-    }
+    updater.Update(launcherPath, remoteHash, remotePath, launcherPath.string());
 }
 
 void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
@@ -441,41 +437,19 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
                 return;
             }
 
-            // 2. Process self-update check
+            // 2. Self-update (hash taken from the signed manifest)
             auto [launcherFetched, remoteLauncherHash] = futureLauncher.get();
-            if (maintenanceFetched || launcherFetched)
+            auto [manifestFetched, manifestBody] = futureManifest.get();
+            if (maintenanceFetched || launcherFetched || manifestFetched)
             {
                 LauncherState::SetServerStatus(ServerStatus::Online);
                 std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
                 LauncherState::fileString = lang::GetString("launcher_checking");
             }
 
-            if (launcherFetched && !remoteLauncherHash.empty())
-            {
-                remoteLauncherHash.erase(remoteLauncherHash.find_last_not_of(" \n\r\t") + 1);
-                remoteLauncherHash.erase(0, remoteLauncherHash.find_first_not_of(" \n\r\t"));
+            RunSelfUpdate(manifestBody, launcherFetched, remoteLauncherHash);
 
-                const std::string launcherName = "Splash.exe";
-                wchar_t exePath[MAX_PATH]{};
-                GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-                const std::filesystem::path launcherPath(exePath);
-                const std::string currentExe = launcherPath.string();
-
-                LauncherUpdater updater(GetEndpoints(), config::IsCDNUsingSSL);
-                updater.Update(
-                    launcherPath,
-                    remoteLauncherHash,
-                    launcherName,
-                    currentExe);
-            }
-
-            // 3. Process manifest & coordinator check
-            auto [manifestFetched, manifestBody] = futureManifest.get();
-            if (manifestFetched)
-            {
-                LauncherState::SetServerStatus(ServerStatus::Online);
-            }
-
+            // 3. Manifest & coordinator check
             {
                 std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
                 LauncherState::fileString = lang::GetString("launcher_filelist_building");

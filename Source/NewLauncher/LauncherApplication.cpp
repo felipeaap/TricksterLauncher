@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <filesystem>
-#include <shellapi.h>
 #include <shlwapi.h>
 #include <thread>
 
@@ -17,34 +16,26 @@
 #include "imgui.h"
 #include "imgui_impl_dx9.h"
 #include "imgui_impl_win32.h"
- 
-static bool IsCurrentProcessElevated() noexcept
-{
-    bool elevated = false;
-    HANDLE hToken = nullptr;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hToken))
-    {
-        TOKEN_ELEVATION elevation{};
-        DWORD cbSize = sizeof(TOKEN_ELEVATION);
-        if (GetTokenInformation(hToken, TokenElevation, &elevation, sizeof(elevation), &cbSize))
-        {
-            elevated = (elevation.TokenIsElevated != 0);
-        }
-        CloseHandle(hToken);
-    }
-    return elevated;
-}
 
-bool LauncherApplication::RequiresAdmin(const wchar_t* folderPath)
+namespace
+{
+std::wstring Utf8ToWide(const std::string& text)
+{
+    if (text.empty())
+        return {};
+    const int len = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(len > 0 ? len : 0), L'\0');
+    if (len > 0)
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), out.data(), len);
+    return out;
+}
+}
+ 
+bool LauncherApplication::IsFolderWritable(const wchar_t* folderPath)
 {
     if (!folderPath || !*folderPath)
-        return false;
+        return true;
 
-    // Fast-path 1: If the process is already elevated, no admin re-launch is required
-    if (IsCurrentProcessElevated())
-        return false;
-
-    // Fallback: Test write permission in destination directory
     const std::wstring testFile = std::wstring(folderPath) + L"\\perm_test.tmp";
     HANDLE file = CreateFileW(
         testFile.c_str(),
@@ -54,25 +45,10 @@ bool LauncherApplication::RequiresAdmin(const wchar_t* folderPath)
         nullptr);
 
     if (file == INVALID_HANDLE_VALUE)
-        return GetLastError() == ERROR_ACCESS_DENIED;
+        return GetLastError() != ERROR_ACCESS_DENIED;
 
     CloseHandle(file);
-    return false;
-}
-
-void LauncherApplication::RelaunchAsAdmin(const wchar_t* exePath)
-{
-    if (!exePath || !*exePath)
-        return;
-
-    SHELLEXECUTEINFOW shellExecute{};
-    shellExecute.cbSize = sizeof(shellExecute);
-    shellExecute.lpVerb = L"runas";
-    shellExecute.lpFile = exePath;
-    shellExecute.nShow  = SW_SHOWNORMAL;
-
-    if (!ShellExecuteExW(&shellExecute) && GetLastError() == ERROR_CANCELLED)
-        MessageBoxW(nullptr, L"Administrator access is necessary!", L"Warning!", MB_ICONWARNING);
+    return true;
 }
 
 int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
@@ -104,13 +80,15 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
     // ── Language (i18n) ──────────────────────────────────────────────────────
     lang::Load(folderPath, config::Language);
 
-    // ── Admin check ─────────────────────────────────────────────────────────
-    if (RequiresAdmin(folderPath))
+    // ── Write-permission check ──────────────────────────────────────────────
+    // The launcher never self-elevates (silent "runas" relaunches are a strong
+    // antivirus heuristic). If the folder is read-only (e.g. Program Files) we
+    // tell the user to move the game to a user-writable folder instead.
+    if (!IsFolderWritable(folderPath))
     {
-        Logger::LogError("RequiresAdmin=true -> RelaunchAsAdmin");
-        RelaunchAsAdmin(exePath);
-        Logger::Shutdown();
-        return EXIT_SUCCESS;
+        Logger::LogError("Launcher folder is not writable; updates will fail.");
+        const std::wstring msg = Utf8ToWide(lang::GetString("launcher_folder_not_writable"));
+        MessageBoxW(nullptr, msg.c_str(), config::WindowTitle.c_str(), MB_ICONWARNING | MB_OK);
     }
 
     // ── COM init ─────────────────────────────────────────────────────────────

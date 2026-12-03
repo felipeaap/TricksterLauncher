@@ -127,7 +127,7 @@ FileVerifier::FileVerifier(ProgressCallback progress)
 {
 }
 
-int FileVerifier::CountUpdates(std::vector<Arquivo>& files) const
+int FileVerifier::CountUpdates(std::vector<Arquivo>& files, bool ignoreCache) const
 {
     if (files.empty())
         return 0;
@@ -166,7 +166,8 @@ int FileVerifier::CountUpdates(std::vector<Arquivo>& files) const
                 {
                     std::lock_guard<std::mutex> lock(cacheMutex);
                     auto it = cache.find(file.FilePath);
-                    if (it != cache.end() &&
+                    if (!ignoreCache &&
+                        it != cache.end() &&
                         it->second.fileSize == localSize &&
                         it->second.lastWriteTime == lastWriteTime &&
                         !it->second.hash.empty())

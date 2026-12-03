@@ -43,7 +43,7 @@ private:
     void CheckUpdatesAsync(bool isFullCheck);
     bool RunInstaller(const std::vector<Arquivo>& files, int pendingUpdateCount);
     bool LaunchGame(const std::string& account = "", const std::string& password = "");
-    void CheckSelfUpdate();
+    void RunSelfUpdate(const std::string& manifestBody, bool legacyFetched, std::string legacyHash);
     std::filesystem::path GetGamePath() const;
 
     std::thread workerThread_;

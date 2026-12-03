@@ -1,6 +1,7 @@
 ﻿// Microsoft Visual C++ generated resource script.
 //
 #include "resource.h"
+#include "../version.h"
 
 #define APSTUDIO_READONLY_SYMBOLS
 #include "winres.h"
@@ -38,8 +39,8 @@ IDI_ICON1               ICON                    "Resources/LauncherUpdater.ico"
 //
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION LAUNCHER_VER_MAJOR,LAUNCHER_VER_MINOR,LAUNCHER_VER_PATCH,LAUNCHER_VER_BUILD
+ PRODUCTVERSION LAUNCHER_VER_MAJOR,LAUNCHER_VER_MINOR,LAUNCHER_VER_PATCH,LAUNCHER_VER_BUILD
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -56,12 +57,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Trickster Online"
             VALUE "FileDescription", "Trickster Online Launcher Updater"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", LAUNCHER_VER_STR
             VALUE "InternalName", "LauncherUpdater.exe"
             VALUE "LegalCopyright", "Copyright (C) 2026 Trickster Online. All rights reserved."
             VALUE "OriginalFilename", "LauncherUpdater.exe"
             VALUE "ProductName", "Trickster Online"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", LAUNCHER_VER_STR
         END
     END
     BLOCK "VarFileInfo"

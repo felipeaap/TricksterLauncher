@@ -407,12 +407,35 @@ void salvarVersaoLegada(const std::string& pastaVersion,
 bool salvarManifesto(const std::vector<Arquivo>& arquivos,
                      int versao,
                      const std::string& privateKeyPath,
-                     const std::string& manifestOutputPath)
+                     const std::string& manifestOutputPath,
+                     const std::string& launcherExePath)
 {
     json document;
     document["version"] = versao;
     document["algorithm"] = "sha256";
     document["files"] = json::array();
+
+    // The launcher executable is described inside the signed payload so the
+    // self-update never depends on the unsigned legacy launcher.txt.
+    if (!launcherExePath.empty())
+    {
+        const fs::path exe(utf8ToUtf16(launcherExePath));
+        std::error_code ec;
+        const auto size = fs::file_size(exe, ec);
+        const std::string hash = ec ? std::string() : CreateSHA256FromFileW(exe.wstring());
+        if (hash.empty())
+        {
+            std::cerr << "[ERROR] Could not hash launcher executable: " << launcherExePath << std::endl;
+            return false;
+        }
+
+        document["launcher"] = {
+            {"path", utf16ToUtf8(exe.filename().wstring())},
+            {"hash", hash},
+            {"size", static_cast<long long>(size)}
+        };
+        std::cout << "[INFO] Launcher entry added: " << launcherExePath << " (" << hash << ")" << std::endl;
+    }
 
     for (const auto& arq : arquivos)
     {
@@ -477,6 +500,8 @@ void PrintHelp()
               << "  -u, --update-dir <path>     Directory to index (default: Trickster)\n"
               << "  -v, --version-dir <path>    Version history directory (default: version)\n"
               << "  -o, --output <path>         Output manifest file path (default: manifest.json)\n"
+              << "  -l, --launcher <path>       Launcher exe to describe in the signed manifest\n"
+              << "                              (default: Splash.exe next to the manifest)\n"
               << "  -h, --help                  Show this help message\n";
 }
 
@@ -490,6 +515,7 @@ int main(int argc, char* argv[])
     std::string updateDir = "Trickster";
     std::string versionDir = "version";
     std::string manifestOutput = "manifest.json";
+    std::string launcherExe;
     bool userSpecifiedUpdateDir = false;
 
     for (int i = 1; i < argc; ++i)
@@ -528,6 +554,10 @@ int main(int argc, char* argv[])
         else if ((arg == "-o" || arg == "--output") && i + 1 < argc)
         {
             manifestOutput = argv[++i];
+        }
+        else if ((arg == "-l" || arg == "--launcher") && i + 1 < argc)
+        {
+            launcherExe = argv[++i];
         }
         else if (arg == "sequential")
         {
@@ -626,7 +656,16 @@ int main(int argc, char* argv[])
     if (!alterados.empty())
         salvarVersaoLegada(versionDir, versao, alterados);
 
-    if (!salvarManifesto(novos, versao, privateKeyPath, manifestOutput))
+    // Auto-detect the launcher executable next to the manifest if not given
+    if (launcherExe.empty())
+    {
+        const fs::path base = outPath.has_parent_path() ? outPath.parent_path() : fs::path(L".");
+        std::error_code ecExe;
+        if (fs::exists(base / L"Splash.exe", ecExe))
+            launcherExe = utf16ToUtf8((base / L"Splash.exe").wstring());
+    }
+
+    if (!salvarManifesto(novos, versao, privateKeyPath, manifestOutput, launcherExe))
         return 1;
 
     const double elapsedSec = std::chrono::duration<double>(

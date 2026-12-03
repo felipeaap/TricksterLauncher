@@ -169,12 +169,8 @@ int ManifestManager::Parse(const std::string& consolidated, FileList& files, boo
         {
             const int manifestVersion = document.value("version", localVersion);
 
-            // Lazy fast-path: When up-to-date and not full-checking, skip heavy array allocation & file parsing
-            if (!isFullCheck && localVersion > 0 && manifestVersion > 0 && localVersion >= manifestVersion)
-            {
-                return manifestVersion;
-            }
-
+            // Always load the full file list: integrity is checked against the
+            // latest manifest on every start, even when version.dat is current.
             LoadFilesFromArray(document.value("files", nlohmann::json::array()), files);
             return manifestVersion;
         }
@@ -188,6 +184,37 @@ int ManifestManager::Parse(const std::string& consolidated, FileList& files, boo
     {
         files.clear();
         return localVersion;
+    }
+}
+
+bool ManifestManager::ParseLauncherEntry(const std::string& consolidated, LauncherEntry& out)
+{
+    out = {};
+    if (consolidated.empty())
+        return false;
+
+    try
+    {
+        const nlohmann::json document = nlohmann::json::parse(consolidated);
+        if (!ValidateConsolidatedManifest(document))
+            return false;
+
+        const auto launcher = document.find("launcher");
+        if (launcher == document.end() || !launcher->is_object())
+            return false;
+
+        std::string safePath;
+        if (!IsSafeRelativePath(launcher->value("path", ""), &safePath))
+            return false;
+
+        out.Path = std::move(safePath);
+        out.Hash = launcher->value("hash", "");
+        out.Size = launcher->value("size", 0LL);
+        return !out.Hash.empty();
+    }
+    catch (const nlohmann::json::exception&)
+    {
+        return false;
     }
 }
 

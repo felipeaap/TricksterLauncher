@@ -23,15 +23,8 @@ void UpdateCoordinator::Check(std::vector<Arquivo>& files,
     ManifestManager manifests(fetch_);
     currentVersion = manifests.Load(files, fullCheck, localVersion);
 
-    // Fast-path: When opening the launcher normally without updates, skip heavy file scanning
-    if (!fullCheck && localVersion > 0 && currentVersion > 0 && localVersion >= currentVersion)
-    {
-        updateCount = 0;
-        if (progress_)
-            progress_(1.0f, 1.0f);
-        return;
-    }
-
+    // No version fast-path: every start validates local files against the
+    // latest manifest (size + cached hash). "Check Files" also ignores the cache.
     FileVerifier verifier([this](size_t current, size_t total, const Arquivo& file)
     {
         const float percent = total > 0
@@ -48,5 +41,5 @@ void UpdateCoordinator::Check(std::vector<Arquivo>& files,
             message_(fileName);
     });
 
-    updateCount = verifier.CountUpdates(files);
+    updateCount = verifier.CountUpdates(files, fullCheck);
 }

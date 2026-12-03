@@ -19,6 +19,17 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Stamp binary version
+        run: |
+          # Every build gets a unique, increasing FileVersion (2.0.0.<run_number>).
+          $build = "${{ github.run_number }}"
+          $path = "Source\version.h"
+          (Get-Content $path) `
+            -replace '#define LAUNCHER_VER_BUILD \d+', "#define LAUNCHER_VER_BUILD $build" `
+            -replace '#define LAUNCHER_VER_STR\s+"(\d+)\.(\d+)\.(\d+)\.\d+"', ('#define LAUNCHER_VER_STR   "$1.$2.$3.' + $build + '"') |
+            Set-Content $path
+          Get-Content $path
+
       - name: Build Solution (Release x86)
         run: |
           msbuild "Trickster Launcher.sln" `
@@ -36,6 +47,20 @@ jobs:
             exit 1
           }
           Write-Host "All tests passed."
+
+      # Code signing is the definitive fix for antivirus false positives.
+      # Disabled until a certificate exists: set the repository variable
+      # ENABLE_SIGNING=true and the secrets below (or swap for Azure Trusted Signing).
+      - name: Sign binaries (disabled)
+        if: success() && vars.ENABLE_SIGNING == 'true'
+        run: |
+          $pfx = "$env:RUNNER_TEMP\codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String("${{ secrets.CODESIGN_PFX_BASE64 }}"))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+            /f $pfx /p "${{ secrets.CODESIGN_PFX_PASSWORD }}" `
+            "Output\Trickster Launcher\Splash.exe" "Output\Trickster Launcher\LauncherUpdater.exe"
+          Remove-Item $pfx -Force
 
       - name: Package Release Artifacts
         if: success()

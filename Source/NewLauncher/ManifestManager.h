@@ -16,6 +16,9 @@ public:
 
     int Load(FileList& files, bool isFullCheck, int& localVersion);
     static int Parse(const std::string& consolidated, FileList& files, bool isFullCheck, int& localVersion);
+    /// Extracts the "launcher" entry. Returns false when the manifest is
+    /// missing, invalid, fails signature validation or has no launcher entry.
+    static bool ParseLauncherEntry(const std::string& consolidated, LauncherEntry& out);
     static bool IsSafeRelativePath(const std::string& path, std::string* outClean = nullptr) noexcept;
 
 private:
