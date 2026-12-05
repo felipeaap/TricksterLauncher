@@ -61,7 +61,7 @@ bool GenerateKeyPair(std::string& outPrivateKeyPem, std::string& outPublicKeyPem
         return false;
     }
 
-    if (EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, 2048) <= 0)
+    if (EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, 3072) <= 0)
     {
         EVP_PKEY_CTX_free(ctx);
         return false;

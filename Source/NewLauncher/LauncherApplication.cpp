@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <thread>
 
@@ -9,6 +10,7 @@
 #include "Language.h"
 #include "LauncherPresenter.h"
 #include "LauncherState.h"
+#include "LauncherUpdater.h"
 #include "LauncherView.h"
 #include "LauncherWindow.h"
 #include "Logger.h"
@@ -72,6 +74,22 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
         Logger::Init(logPath.string());
     }
     Logger::Log("LauncherApplication::Run started");
+
+    // ── Finish a self-update: wait for the replaced process, delete <exe>.old ─
+    {
+        unsigned long previousPid = 0;
+        int argc = 0;
+        if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
+        {
+            for (int i = 1; i + 1 < argc; ++i)
+                if (wcscmp(argv[i], L"--updated-from") == 0)
+                    previousPid = wcstoul(argv[i + 1], nullptr, 10);
+            LocalFree(argv);
+        }
+        LauncherUpdater::CleanupAfterSelfUpdate(exePath, previousPid);
+        if (previousPid != 0)
+            Logger::Log("Self-update finished (replaced pid " + std::to_string(previousPid) + ")");
+    }
 
     // ── Config.json ─────────────────────────────────────────────────────────
     config::Load(folderPath);

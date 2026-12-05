@@ -1,4 +1,5 @@
 #include "LauncherView.h"
+#include "resource.h"
 
 #include <algorithm>
 #define NOMINMAX
@@ -2428,6 +2429,24 @@ void LauncherView::LoadHeroTexture(IDirect3DDevice9* device, const std::wstring&
                 {
                     loadedPath = p.string();
                     break;
+                }
+            }
+        }
+
+        // Default banner embedded in the exe (single-file distribution).
+        if (!data && !abortTextureLoading_.load(std::memory_order_relaxed))
+        {
+            if (HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_HERO_PNG), MAKEINTRESOURCEW(10) /*RT_RCDATA*/))
+            {
+                HGLOBAL handle = LoadResource(nullptr, res);
+                const DWORD size = SizeofResource(nullptr, res);
+                const void* bytes = handle ? LockResource(handle) : nullptr;
+                if (bytes && size > 0)
+                {
+                    data = stbi_load_from_memory(static_cast<const stbi_uc*>(bytes), static_cast<int>(size),
+                                                 &width, &height, &channels, 4);
+                    if (data)
+                        loadedPath = "<embedded>";
                 }
             }
         }
