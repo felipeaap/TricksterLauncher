@@ -116,6 +116,28 @@ void RunConfigTests()
         std::filesystem::remove_all(tmpDir);
     }
 
+    // ── Test 6b: files are layered (root overrides + user settings) ────────
+    {
+        const std::filesystem::path tmpDir =
+            std::filesystem::temp_directory_path() / "TricksterLauncherTests_Layered";
+        std::filesystem::create_directories(tmpDir / "LauncherData");
+        {
+            std::ofstream root(tmpDir / "config.json");
+            root << R"({ "cdn": "test.cdn.local/v2", "use_ssl": false, "multi_client": false })";
+            std::ofstream user(tmpDir / "LauncherData" / "config.json");
+            user << R"({ "language": "pt-br", "multi_client": true })";
+        }
+
+        config::Load(tmpDir.wstring());
+        assert(config::LauncherCDN == "test.cdn.local/v2" && "root config.json must survive user settings file");
+        assert(config::IsCDNUsingSSL == false);
+        assert(config::MultiClient == true && "LauncherData/config.json has the last word");
+        assert(config::Language == "pt-br");
+        assert(!config::ManifestPublicKeyPem.empty() && "embedded production key must be present");
+
+        std::filesystem::remove_all(tmpDir);
+    }
+
     // ── Test 7: Language (i18n) loading & fallback ─────────────────────────
     {
         const std::filesystem::path tmpDir =
