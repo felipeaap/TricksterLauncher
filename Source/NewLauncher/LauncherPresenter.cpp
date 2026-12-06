@@ -11,6 +11,8 @@
 #include "AuthClient.h"
 #include "Config.h"
 #include "EndpointManager.h"
+#include "FileVerifier.h"
+#include "Integrity.h"
 #include "GameLauncher.h"
 #include "Language.h"
 #include "LauncherState.h"
@@ -97,6 +99,16 @@ void LauncherPresenter::Initialize() noexcept
 void LauncherPresenter::Update() noexcept
 {
     PollClientProcesses();
+
+    // A newer version was found (before a launch or by the background poll):
+    // update now. Play stays locked until the client matches the new manifest.
+    if (pendingAutoUpdate_.load(std::memory_order_acquire) && !isRunning_.load(std::memory_order_acquire))
+    {
+        pendingAutoUpdate_.store(false, std::memory_order_release);
+        isWorkerDone_.store(false, std::memory_order_release);
+        CheckUpdatesAsync(false);
+    }
+    PollForNewVersion();
 
     if (isWorkerDone_.load(std::memory_order_acquire))
     {
@@ -290,6 +302,41 @@ void LauncherPresenter::OnConnect(
     {
         try
         {
+            // Never start a client that is not on the newest published version.
+            LauncherState::SetStatus(lang::GetString("launcher_preflight_checking"));
+            const Preflight preflight = CheckLatestBeforeLaunch();
+            if (preflight != Preflight::UpToDate)
+            {
+                SecureZeroMemory(const_cast<char*>(password.data()), password.size());
+                std::string message;
+                switch (preflight)
+                {
+                case Preflight::NeedsUpdate:
+                    message = lang::GetString("launcher_preflight_update");
+                    isWorkerDone_.store(false, std::memory_order_release);
+                    pendingAutoUpdate_.store(true, std::memory_order_release);
+                    break;
+                case Preflight::Maintenance:
+                    message = lang::GetString("launcher_worker_maintenance");
+                    isMaintenance_.store(true, std::memory_order_release);
+                    LauncherState::SetMaintenance(true);
+                    LauncherState::SetServerStatus(ServerStatus::Maintenance);
+                    break;
+                default:
+                    // Nothing about the latest version is known: say so, and drop the seal.
+                    message = lang::GetString("launcher_preflight_offline");
+                    LauncherState::SetServerStatus(ServerStatus::Offline);
+                    LauncherState::verifiedVersion.store(0, std::memory_order_relaxed);
+                    break;
+                }
+                Logger::LogError("Launch blocked by preflight: " + message);
+                LauncherState::SetAuthError(message);
+                LauncherState::SetStatus(message);
+                LauncherState::SetAuthenticating(false);
+                isRunning_.store(false, std::memory_order_release);
+                return;
+            }
+
             const auto authResponse = AuthClient::Authenticate(account, password);
 
             if (authResponse.result == AuthClient::AuthResult::Success)
@@ -363,6 +410,95 @@ void LauncherPresenter::OnConnect(
 
         LauncherState::SetAuthenticating(false);
         isRunning_.store(false, std::memory_order_release);
+    });
+}
+
+LauncherPresenter::Preflight LauncherPresenter::CheckLatestBeforeLaunch()
+{
+    auto maintenance = std::async(std::launch::async, [this]()
+    {
+        std::string body;
+        FetchFromCDN("/maintenance.txt", body);
+        return body;
+    });
+
+    std::string manifest;
+    const bool fetched = FetchFromCDN("/manifest.json", manifest);
+    std::string maint = maintenance.get();
+    maint.erase(maint.find_last_not_of(" \n\r\t") + 1);
+    maint.erase(0, maint.find_first_not_of(" \n\r\t"));
+    if (maint == "true")
+        return Preflight::Maintenance;
+    if (!fetched || manifest.empty())
+        return Preflight::Unreachable;
+    LauncherState::SetServerStatus(ServerStatus::Online);
+
+    // Unchanged manifest since the last full update: only the local files can differ.
+    std::vector<Arquivo> files;
+    int localVersion = VersionManager::Load();
+    const int latestVersion = ManifestManager::Parse(manifest, files, false, localVersion);
+    if (files.empty())
+        return Preflight::Unreachable; // invalid or unsigned manifest: cannot vouch for anything
+
+    LauncherEntry launcher;
+    if (ManifestManager::ParseLauncherEntry(manifest, launcher))
+    {
+        wchar_t exePath[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        const std::string ownHash = integrity::createHashFromFile(std::filesystem::path(exePath).string(), launcher.Hash);
+        if (!ownHash.empty() && _stricmp(ownHash.c_str(), launcher.Hash.c_str()) != 0)
+        {
+            Logger::Log("Preflight: launcher is outdated");
+            return Preflight::NeedsUpdate;
+        }
+    }
+
+    FileVerifier verifier;
+    const int outdated = verifier.CountUpdates(files, false);
+    if (outdated > 0)
+    {
+        Logger::Log("Preflight: " + std::to_string(outdated) + " file(s) differ from the latest manifest");
+        return Preflight::NeedsUpdate;
+    }
+
+    // Confirmed against the newest manifest (restores the seal after an offline attempt).
+    LauncherState::verifiedVersion.store(latestVersion, std::memory_order_relaxed);
+    LauncherState::verifiedFiles.store(static_cast<int>(files.size()), std::memory_order_relaxed);
+    return Preflight::UpToDate;
+}
+
+void LauncherPresenter::PollForNewVersion()
+{
+    using clock = std::chrono::steady_clock;
+
+    if (versionPoll_.valid())
+    {
+        if (versionPoll_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        const size_t digest = versionPoll_.get();
+        const size_t installed = installedManifestDigest_.load(std::memory_order_acquire);
+        if (digest != 0 && installed != 0 && digest != installed &&
+            isWorkerDone_.load(std::memory_order_acquire) && !isRunning_.load(std::memory_order_acquire))
+        {
+            Logger::Log("A new version was published; updating.");
+            LauncherState::SetStatus(lang::GetString("launcher_preflight_update"));
+            pendingAutoUpdate_.store(true, std::memory_order_release);
+        }
+        return;
+    }
+
+    if (installedManifestDigest_.load(std::memory_order_acquire) == 0 ||
+        !isWorkerDone_.load(std::memory_order_acquire) || isRunning_.load(std::memory_order_acquire) ||
+        clock::now() < nextVersionPoll_)
+        return;
+
+    nextVersionPoll_ = clock::now() + std::chrono::minutes(5);
+    versionPoll_ = std::async(std::launch::async, [this]() -> size_t
+    {
+        std::string body;
+        if (!FetchFromCDN("/manifest.json", body) || body.empty())
+            return 0;
+        return std::hash<std::string>{}(body);
     });
 }
 
@@ -534,10 +670,9 @@ void LauncherPresenter::RunSelfUpdate(const std::string& manifestBody,
 
 void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
 {
+    // isRunning_ is the only re-entry guard: a check must be able to start again after
+    // a failed one (Verify button) or when a new version is published (auto-update).
     if (isRunning_.load(std::memory_order_acquire))
-        return;
-
-    if (!fileList_.empty() && !isWorkerDone_.load(std::memory_order_acquire))
         return;
 
     if (workerThread_.joinable())
@@ -545,6 +680,7 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
 
     isWorkerDone_.store(false, std::memory_order_release);
     isRunning_.store(true, std::memory_order_release);
+    LauncherState::verifiedVersion.store(0, std::memory_order_relaxed); // badge only after this check passes
     cancelRequested_.store(false, std::memory_order_release);
     pauseRequested_.store(false, std::memory_order_release);
     downloadCancelled_.store(false, std::memory_order_release);
@@ -664,9 +800,21 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
                 return;
             }
 
+            // No valid signed manifest means nothing was verified: never unlock Play.
+            if (fileList_.empty())
+            {
+                Logger::LogError("CheckUpdatesAsync: manifest missing or invalid; Play stays locked.");
+                std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                LauncherState::fileString = lang::GetString("launcher_update_check_fail");
+                isWorkerDone_.store(false, std::memory_order_release);
+                isRunning_.store(false, std::memory_order_release);
+                return;
+            }
+
             // If no endpoint response was ever received, server status remains Unknown
             if (LauncherState::serverStatus.load(std::memory_order_relaxed) == ServerStatus::Unknown)
             {
+                LauncherState::SetServerStatus(ServerStatus::Offline);
                 std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
                 LauncherState::fileString = lang::GetString("launcher_update_check_fail");
                 isWorkerDone_.store(false, std::memory_order_release);
@@ -685,12 +833,17 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
             }
 
             const bool success = RunInstaller(fileList_, updateCount_);
-            isWorkerDone_.store(success, std::memory_order_release);
-            isRunning_.store(false, std::memory_order_release);
             if (success)
             {
                 VersionManager::Save(currentVersion_);
+                installedManifestDigest_.store(std::hash<std::string>{}(manifestBody), std::memory_order_release);
+                LauncherState::verifiedVersion.store(currentVersion_, std::memory_order_relaxed);
+                LauncherState::verifiedFiles.store(static_cast<int>(fileList_.size()), std::memory_order_relaxed);
+                nextVersionPoll_ = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+                LauncherState::SetAuthError(""); // drop a "new version, updating..." notice
             }
+            isWorkerDone_.store(success, std::memory_order_release);
+            isRunning_.store(false, std::memory_order_release);
         }
         catch (const std::exception& ex)
         {

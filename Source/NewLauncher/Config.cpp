@@ -25,6 +25,7 @@ namespace config
     std::vector<std::string> SavedAccounts = {};
     bool RememberAccount                = true;
     bool MultiClient                    = true;   // launcher stays open for more logins
+    float UiScaleOverride               = 0.0f;
     bool ManifestRequireSignature       = true;   // secure by default
     std::string ManifestPublicKeyPem    = production::PublicKeyPem;
     std::vector<std::string> PinnedCertificateHashes = {};
@@ -125,6 +126,8 @@ namespace config
                 getString ("saved_account",              SavedAccount);
                 getBool   ("remember_account",           RememberAccount);
                 getBool   ("multi_client",               MultiClient);
+                if (j.contains("ui_scale") && j["ui_scale"].is_number())
+                    UiScaleOverride = j["ui_scale"].get<float>();
 
                 if (j.contains("saved_accounts") && j["saved_accounts"].is_array())
                 {

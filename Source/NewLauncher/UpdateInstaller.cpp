@@ -232,9 +232,15 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
     std::vector<std::pair<std::string, std::string>> successfulDownloads;
     successfulDownloads.reserve(filesToUpdate.size());
 
+    // Largest files first: they start on several connections right away and the
+    // many small files fill the remaining workers, so nothing big is left for the end.
     std::vector<size_t> pending(filesToUpdate.size());
     for (size_t i = 0; i < pending.size(); ++i)
         pending[i] = i;
+    std::stable_sort(pending.begin(), pending.end(), [&](size_t a, size_t b)
+    {
+        return filesToUpdate[a]->FileSize > filesToUpdate[b]->FileSize;
+    });
 
     for (int round = 0; round <= kRetryRounds && !pending.empty(); ++round)
     {
@@ -257,8 +263,9 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
             }
         }
 
-        const int maxWorkers = round == 0 ? 4 : 1;
-        const int numWorkers = std::max(1, std::min({ static_cast<int>(pending.size()), options_.maxConnections, maxWorkers }));
+        // Retry rounds use fewer workers to go easy on a struggling connection.
+        const int maxWorkers = round == 0 ? options_.parallelFiles : std::max(1, options_.parallelFiles / 4);
+        const int numWorkers = std::max(1, std::min(static_cast<int>(pending.size()), maxWorkers));
 
         std::atomic<size_t> nextIndex{ 0 };
         std::vector<size_t> failedThisRound;
@@ -340,6 +347,11 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
     return true;
 }
 
+namespace
+{
+constexpr long long kSegmentedFileBytes = 16LL * 1024 * 1024;
+}
+
 bool UpdateInstaller::DownloadOne(const Arquivo& file,
                                   int numWorkers,
                                   const DownloadManager::ProgressCallback& progress,
@@ -353,7 +365,11 @@ bool UpdateInstaller::DownloadOne(const Arquivo& file,
 
     if (file.FileSize > 0)
     {
-        effective.maxConnections = (numWorkers > 1) ? 1 : policy.connections;
+        // Small files: one connection each (the parallelism comes from the workers).
+        // Large files: split into ranges over several connections even while other
+        // workers run, otherwise one big file on a single stream sets the finish time.
+        const bool large = file.FileSize >= kSegmentedFileBytes;
+        effective.maxConnections = (large || numWorkers <= 1) ? policy.connections : 1;
         effective.segmentSizeBytes = policy.segmentSizeBytes;
         effective.multiConnectionThresholdBytes =
             std::min(options_.multiConnectionThresholdBytes, std::max(1LL, file.FileSize));

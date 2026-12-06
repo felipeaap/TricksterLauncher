@@ -18,7 +18,8 @@ public:
         int connectionTimeoutSeconds = 10;
         int readTimeoutSeconds = 30;       ///< Stall detection: no bytes for this long -> reconnect.
         int retryDelayMilliseconds = 1000; ///< Exponential backoff base (capped at ~32x).
-        int maxConnections = 4;
+        int maxConnections = 4;            ///< Range connections for one large file.
+        int parallelFiles = 12;            ///< Files downloaded at the same time.
         long long multiConnectionThresholdBytes = 8LL * 1024 * 1024;
         long long segmentSizeBytes = 4LL * 1024 * 1024;
     };

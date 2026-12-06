@@ -1,7 +1,9 @@
 #include "LauncherView.h"
+#include "UiScale.h"
 #include "resource.h"
 
 #include <algorithm>
+#include <array>
 #define NOMINMAX
 #include <windows.h>
 #ifdef min
@@ -107,6 +109,7 @@ void LauncherView::Initialize() noexcept
             return nullptr;
 
         ImFontConfig fontCfg;
+        fontCfg.RasterizerDensity = ui::Scale(); // crisp glyphs at the physical pixel size
         fontCfg.MergeMode = false;
         ImFont* f = io.Fonts->AddFontFromFileTTF(latinPath.c_str(), size, &fontCfg, io.Fonts->GetGlyphRangesDefault());
         if (!f)
@@ -116,6 +119,7 @@ void LauncherView::Initialize() noexcept
         if (!thaiPath.empty() && std::filesystem::exists(thaiPath, ec))
         {
             ImFontConfig thaiCfg;
+        thaiCfg.RasterizerDensity = ui::Scale(); // crisp glyphs at the physical pixel size
             thaiCfg.MergeMode = true;
             io.Fonts->AddFontFromFileTTF(thaiPath.c_str(), size, &thaiCfg, io.Fonts->GetGlyphRangesThai());
             Logger::Log("Loaded and merged Thai font: " + thaiPath + " (" + std::to_string(static_cast<int>(size)) + "px)");
@@ -124,6 +128,7 @@ void LauncherView::Initialize() noexcept
         if (!fallbackThaiPath.empty() && fallbackThaiPath != thaiPath && std::filesystem::exists(fallbackThaiPath, ec))
         {
             ImFontConfig fallbackCfg;
+        fallbackCfg.RasterizerDensity = ui::Scale(); // crisp glyphs at the physical pixel size
             fallbackCfg.MergeMode = true;
             io.Fonts->AddFontFromFileTTF(fallbackThaiPath.c_str(), size, &fallbackCfg, io.Fonts->GetGlyphRangesThai());
             Logger::Log("Merged fallback Thai font: " + fallbackThaiPath + " (" + std::to_string(static_cast<int>(size)) + "px)");
@@ -1381,6 +1386,12 @@ void LauncherView::RenderTopBar(const LauncherViewState& state, const LauncherVi
         dotCol = theme::Danger;
         statusCol = theme::Danger;
     }
+    else if (state.serverStatus == ServerStatus::Offline)
+    {
+        statusText = lang::GetString("status_offline");
+        dotCol = theme::Danger;
+        statusCol = theme::Danger;
+    }
     if (fontLabel_) ImGui::PushFont(fontLabel_);
     const ImVec2 st = ImGui::CalcTextSize(statusText.c_str());
     rx -= 16.0f + st.x;
@@ -1576,6 +1587,27 @@ void LauncherView::RenderProgressCard(
         if (fontCaption_) ImGui::PushFont(fontCaption_);
         const ImVec2 ds = ImGui::CalcTextSize(detail.c_str());
         dl->AddText(ImVec2(x0, floorf(rowY + (32.0f - ds.y) * 0.5f)), theme::TextMuted, detail.c_str());
+        if (fontCaption_) ImGui::PopFont();
+    }
+    else if (!state.isDownloading && state.isGameEnabled && state.verifiedVersion > 0)
+    {
+        // "Client verified" seal: shown only after the latest signed manifest was checked.
+        std::string seal = lang::GetString("launcher_verified_badge");
+        seal = ReplaceToken(seal, "{version}", std::to_string(state.verifiedVersion));
+        seal = ReplaceToken(seal, "{files}", std::to_string(state.verifiedFiles));
+        if (fontCaption_) ImGui::PushFont(fontCaption_);
+        seal = FitText(seal, innerW - 30.0f);
+        const ImVec2 ss = ImGui::CalcTextSize(seal.c_str());
+        const float h = 26.0f;
+        const float y = floorf(rowY + (32.0f - h) * 0.5f);
+        const float w = 30.0f + ss.x + 12.0f;
+        dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + w, y + h), theme::SuccessSoft, h * 0.5f);
+        // check mark
+        const ImVec2 c(x0 + 15.0f, y + h * 0.5f);
+        dl->AddCircleFilled(c, 7.0f, theme::Success, 16);
+        dl->AddPolyline(std::array<ImVec2, 3>{ ImVec2(c.x - 3.5f, c.y + 0.2f), ImVec2(c.x - 1.0f, c.y + 2.7f), ImVec2(c.x + 3.6f, c.y - 2.4f) }.data(),
+                        3, IM_COL32(255, 255, 255, 255), ImDrawFlags_None, 1.6f);
+        dl->AddText(ImVec2(x0 + 28.0f, floorf(y + (h - ss.y) * 0.5f)), theme::SuccessText, seal.c_str());
         if (fontCaption_) ImGui::PopFont();
     }
 

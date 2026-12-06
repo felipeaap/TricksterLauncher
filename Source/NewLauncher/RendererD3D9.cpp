@@ -1,4 +1,5 @@
 #include "RendererD3D9.h"
+#include "UiScale.h"
 
 #include "Logger.h"
 #include "imgui_impl_dx9.h"
@@ -41,7 +42,7 @@ bool RendererD3D9::Create(HWND window) noexcept
         { 0, 0, D3DFMT_UNKNOWN, 0, D3DMULTISAMPLE_NONE, 0, D3DSWAPEFFECT_DISCARD,
           window, TRUE, FALSE, D3DFMT_UNKNOWN, 0, D3DPRESENT_INTERVAL_DEFAULT },
         // Config 1: Explicit dimensions
-        { 960, 600, D3DFMT_UNKNOWN, 0, D3DMULTISAMPLE_NONE, 0, D3DSWAPEFFECT_DISCARD,
+        { static_cast<UINT>(ui::Px(960)), static_cast<UINT>(ui::Px(600)), D3DFMT_UNKNOWN, 0, D3DMULTISAMPLE_NONE, 0, D3DSWAPEFFECT_DISCARD,
           window, TRUE, FALSE, D3DFMT_UNKNOWN, 0, D3DPRESENT_INTERVAL_DEFAULT },
         // Config 2: Adapter display format
         { 0, 0, d3ddm.Format, 0, D3DMULTISAMPLE_NONE, 0, D3DSWAPEFFECT_DISCARD,

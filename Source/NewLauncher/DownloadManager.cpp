@@ -1,5 +1,9 @@
 #include "DownloadManager.h"
 
+#include <memory>
+
+#include <map>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -91,6 +95,31 @@ struct SegmentState
     long long end = 0;
     bool complete = false;
 };
+
+// One keep-alive connection per worker thread and host. A game client has
+// thousands of small files; without reuse each one pays a TCP + TLS handshake and
+// an extra CDN round trip, which dominates the total download time.
+template <typename Client>
+std::map<std::string, std::unique_ptr<Client>>& ClientPool()
+{
+    thread_local std::map<std::string, std::unique_ptr<Client>> pool;
+    return pool;
+}
+
+template <typename Client>
+Client& PooledClient(const std::string& host, int port)
+{
+    auto& slot = ClientPool<Client>()[host + ":" + std::to_string(port)];
+    if (!slot)
+        slot = std::make_unique<Client>(host, port);
+    return *slot;
+}
+
+template <typename Client>
+void DropPooledClient(const std::string& host, int port)
+{
+    ClientPool<Client>().erase(host + ":" + std::to_string(port));
+}
 
 template <typename Client>
 void ConfigureClient(Client& client, int timeoutSeconds, int readTimeoutSeconds = 0)
@@ -1182,17 +1211,21 @@ bool DownloadManager::Download(const std::string& remotePath,
         const long long targetSize = (info.size > 0) ? info.size : 0;
         if (useSsl_)
         {
-            httplib::SSLClient client(cleanHost_, port_);
+            auto& client = PooledClient<httplib::SSLClient>(cleanHost_, port_);
             success = DownloadSingleWithResume(client, fullRemotePath, partPath,
                                                targetSize, progress, speed, options_,
                                                cancelCheck);
+            if (!success)
+                DropPooledClient<httplib::SSLClient>(cleanHost_, port_);
         }
         else
         {
-            httplib::Client client(cleanHost_, port_);
+            auto& client = PooledClient<httplib::Client>(cleanHost_, port_);
             success = DownloadSingleWithResume(client, fullRemotePath, partPath,
                                                targetSize, progress, speed, options_,
                                                cancelCheck);
+            if (!success)
+                DropPooledClient<httplib::Client>(cleanHost_, port_);
         }
     }
 

@@ -1,9 +1,11 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -60,6 +62,14 @@ private:
     void RunSelfUpdate(const std::string& manifestBody, bool legacyFetched, std::string legacyHash);
     std::filesystem::path GetGamePath() const;
 
+    /// Result of the check that runs right before every launch.
+    enum class Preflight { UpToDate, NeedsUpdate, Maintenance, Unreachable };
+    /// Fetches the newest signed manifest and confirms the local client (files and
+    /// launcher) matches it. Cheap: size + cached hash, rehashing only changed files.
+    Preflight CheckLatestBeforeLaunch();
+    /// Background poll (every few minutes while idle) for a newly published manifest.
+    void PollForNewVersion();
+
     std::thread workerThread_;
     std::atomic<bool> isWorkerDone_{ false };
     std::atomic<bool> isRunning_{ false };
@@ -71,6 +81,11 @@ private:
     std::condition_variable pauseCv_;
     bool isVerifying_ = false;
     std::atomic<bool> shouldClose_{ false };
+
+    std::atomic<bool> pendingAutoUpdate_{ false };   ///< Start an update on the next UI tick.
+    std::atomic<size_t> installedManifestDigest_{ 0 }; ///< std::hash of the manifest last installed.
+    std::future<size_t> versionPoll_;
+    std::chrono::steady_clock::time_point nextVersionPoll_{};
 
     int localVersion_ = 0;
     int currentVersion_ = 0;

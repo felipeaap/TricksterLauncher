@@ -20,6 +20,8 @@ namespace config
     extern std::vector<std::string> SavedAccounts;
     extern bool RememberAccount;
     extern bool MultiClient;
+    /// Optional "ui_scale" override (0 = follow Windows display scale). For testing layouts.
+    extern float UiScaleOverride;
 
     /// Adds an account to the saved accounts list and sets it as the active saved account.
     void AddSavedAccount(const std::string& account) noexcept;

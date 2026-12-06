@@ -56,6 +56,7 @@
   "status_online": "เซิร์ฟเวอร์เปิด",
   "status_maintenance": "ปิดปรับปรุง",
   "status_unknown": "กำลังตรวจสอบ",
+  "status_offline": "ไม่มีการเชื่อมต่อ",
   "launcher_folder_not_writable": "โฟลเดอร์เกมเป็นแบบอ่านอย่างเดียว จึงไม่สามารถติดตั้งอัปเดตได้\nกรุณาย้ายเกมไปยังโฟลเดอร์ของคุณ (เช่น C:\\Games\\Trickster) แทน Program Files",
   "launcher_download_paused": "หยุดดาวน์โหลดชั่วคราว",
   "launcher_download_cancelled": "ยกเลิกการดาวน์โหลดแล้ว กด ตรวจสอบไฟล์ เพื่อดาวน์โหลดต่อ",
@@ -89,5 +90,9 @@
   "launcher_clients_open_badge": "เปิดอยู่ {n}",
   "launcher_authenticating": "กำลังตรวจสอบบัญชี...",
   "launcher_account_will_ask_password": "จะถามรหัสผ่านก่อนเข้าเล่น",
-  "launcher_play_locked_hint": "รอให้อัปเดตเสร็จก่อนจึงจะเล่นได้"
+  "launcher_play_locked_hint": "รอให้อัปเดตเสร็จก่อนจึงจะเล่นได้",
+  "launcher_preflight_checking": "กำลังยืนยันเวอร์ชันล่าสุด...",
+  "launcher_preflight_update": "มีอัปเดตใหม่ กำลังอัปเดตก่อนเข้าเล่น...",
+  "launcher_preflight_offline": "ไม่สามารถยืนยันเวอร์ชันล่าสุดได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
+  "launcher_verified_badge": "ตรวจสอบไคลเอนต์แล้ว · v{version} · {files} ไฟล์"
 }
