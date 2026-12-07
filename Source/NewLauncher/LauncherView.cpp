@@ -2194,7 +2194,8 @@ void LauncherView::Render(
     ImGui::End();
 
     // ── Setup Modal Layer (Dedicated independent overlay window) ──
-    setupModal_.Render(fontRegular_, fontBold_, fontSmall_, ImVec2(static_cast<float>(kWidth), static_cast<float>(kHeight)));
+    setupModal_.Render(SetupModal::Fonts{ fontRegular_, fontLabel_, fontCaption_, fontDisplay_ },
+                       ImVec2(static_cast<float>(kWidth), static_cast<float>(kHeight)));
 
     if (!showWindow)
         shouldClose_ = true;

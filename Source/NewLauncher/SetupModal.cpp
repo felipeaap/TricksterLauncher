@@ -2,30 +2,185 @@
 #include "Language.h"
 #include "Logger.h"
 #include "LauncherState.h"
+#include "Theme.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Options dialog in the "Ceu Claro" theme: white card over a dimmed launcher,
+// segmented tabs, settings lists with switches and the same flat buttons as the
+// main window. Every colour/metric comes from theme::.
+// ─────────────────────────────────────────────────────────────────────────────
 
 namespace
 {
-    ImU32 BlendCol(ImU32 col1, ImU32 col2, float t) noexcept
+    constexpr float kModalW = 560.0f;
+    constexpr float kModalH = 468.0f;
+    constexpr float kPad = 24.0f;
+    constexpr float kTabsY = 84.0f;
+    constexpr float kTabsH = 40.0f;
+    constexpr float kContentY = 144.0f;
+    constexpr float kFooterH = 76.0f;
+    constexpr float kRowH = 58.0f;
+
+    ImU32 BlendCol(ImU32 c1, ImU32 c2, float t) noexcept
     {
         t = (std::max)(0.0f, (std::min)(1.0f, t));
-        const int r1 = (col1 >> IM_COL32_R_SHIFT) & 0xFF;
-        const int g1 = (col1 >> IM_COL32_G_SHIFT) & 0xFF;
-        const int b1 = (col1 >> IM_COL32_B_SHIFT) & 0xFF;
-        const int a1 = (col1 >> IM_COL32_A_SHIFT) & 0xFF;
+        auto ch = [&](int shift) {
+            const int a = static_cast<int>((c1 >> shift) & 0xFF);
+            const int b = static_cast<int>((c2 >> shift) & 0xFF);
+            return static_cast<ImU32>(a + (b - a) * t) << shift;
+        };
+        return ch(IM_COL32_R_SHIFT) | ch(IM_COL32_G_SHIFT) | ch(IM_COL32_B_SHIFT) | ch(IM_COL32_A_SHIFT);
+    }
 
-        const int r2 = (col2 >> IM_COL32_R_SHIFT) & 0xFF;
-        const int g2 = (col2 >> IM_COL32_G_SHIFT) & 0xFF;
-        const int b2 = (col2 >> IM_COL32_B_SHIFT) & 0xFF;
-        const int a2 = (col2 >> IM_COL32_A_SHIFT) & 0xFF;
+    ImU32 WithAlpha(ImU32 c, int alpha) noexcept
+    {
+        alpha = (std::max)(0, (std::min)(255, alpha));
+        return (c & ~IM_COL32_A_MASK) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
+    }
 
-        const int r = static_cast<int>(r1 + (r2 - r1) * t);
-        const int g = static_cast<int>(g1 + (g2 - g1) * t);
-        const int b = static_cast<int>(b1 + (b2 - b1) * t);
-        const int a = static_cast<int>(a1 + (a2 - a1) * t);
+    ImVec4 ToVec4(ImU32 c) noexcept { return ImGui::ColorConvertU32ToFloat4(c); }
 
-        return IM_COL32(r, g, b, a);
+    ImFont* Or(ImFont* f, ImFont* fallback) noexcept { return f ? f : fallback; }
+
+    /// Cuts a UTF-8 string so it fits in maxWidth with the current font, appending "...".
+    std::string FitText(const std::string& text, float maxWidth)
+    {
+        if (ImGui::CalcTextSize(text.c_str()).x <= maxWidth)
+            return text;
+        std::string s = text;
+        while (!s.empty())
+        {
+            size_t cut = s.size() - 1;
+            while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80)
+                --cut;
+            s.erase(cut);
+            if (ImGui::CalcTextSize((s + "...").c_str()).x <= maxWidth)
+                return s + "...";
+        }
+        return "...";
+    }
+
+    float TextWidth(ImFont* font, const std::string& text) noexcept
+    {
+        if (font) ImGui::PushFont(font);
+        const float w = ImGui::CalcTextSize(text.c_str()).x;
+        if (font) ImGui::PopFont();
+        return w;
+    }
+
+    void PaintText(ImDrawList* dl, ImFont* font, const ImVec2& pos, ImU32 col, const std::string& text,
+                  float maxWidth = 0.0f, bool wrap = false)
+    {
+        if (font) ImGui::PushFont(font);
+        if (wrap)
+        {
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(floorf(pos.x), floorf(pos.y)), col,
+                        text.c_str(), nullptr, maxWidth);
+        }
+        else
+        {
+            const std::string shown = maxWidth > 0.0f ? FitText(text, maxWidth) : text;
+            dl->AddText(ImVec2(floorf(pos.x), floorf(pos.y)), col, shown.c_str());
+        }
+        if (font) ImGui::PopFont();
+    }
+
+    /// Bordered white list that groups settings rows, with hairline dividers between them.
+    void DrawList(ImDrawList* dl, const ImVec2& p0, float width, int rows)
+    {
+        const ImVec2 p1(p0.x + width, p0.y + rows * kRowH);
+        dl->AddRectFilled(p0, p1, theme::Surface, theme::RadiusMd);
+        dl->AddRect(p0, p1, theme::Border, theme::RadiusMd, 0, 1.0f);
+        for (int i = 1; i < rows; ++i)
+        {
+            const float y = floorf(p0.y + i * kRowH) + 0.5f;
+            dl->AddLine(ImVec2(p0.x + 16.0f, y), ImVec2(p1.x - 16.0f, y), theme::Border, 1.0f);
+        }
+    }
+
+    /// Combo / popup look shared by every dropdown in the dialog (mirrors the login inputs).
+    struct ComboStyle
+    {
+        ComboStyle()
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 10.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 2.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, ToVec4(theme::Surface));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ToVec4(theme::SurfaceHover));
+            ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ToVec4(theme::Surface));
+            ImGui::PushStyleColor(ImGuiCol_Border, ToVec4(theme::BorderStrong));
+            ImGui::PushStyleColor(ImGuiCol_Button, ToVec4(theme::Surface));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ToVec4(theme::SurfaceAlt));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ToVec4(theme::PrimarySoft));
+            ImGui::PushStyleColor(ImGuiCol_Text, ToVec4(theme::Text));
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, ToVec4(theme::Surface));
+            ImGui::PushStyleColor(ImGuiCol_Header, ToVec4(theme::PrimarySoft));
+            ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ToVec4(theme::SurfaceAlt));
+            ImGui::PushStyleColor(ImGuiCol_HeaderActive, ToVec4(theme::PrimarySoft));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ToVec4(theme::Surface));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ToVec4(theme::BorderStrong));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ToVec4(theme::TextFaint));
+            ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ToVec4(theme::TextMuted));
+        }
+        ~ComboStyle()
+        {
+            ImGui::PopStyleColor(16);
+            ImGui::PopStyleVar(8);
+        }
+    };
+
+    /// Dropdown with a list of display labels; returns true and sets index when the user picks one.
+    bool Dropdown(const char* id, const std::vector<std::string>& labels, int& index,
+                  const ImVec2& pos, float width, ImFont* font)
+    {
+        bool changed = false;
+        ImGui::SetCursorPos(pos);
+        ImGui::SetNextItemWidth(width);
+        if (font) ImGui::PushFont(font);
+        const int shown = (index >= 0 && index < static_cast<int>(labels.size())) ? index : 0;
+        // Captured before BeginCombo: while open, the current window becomes the popup.
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 r0 = ImGui::GetCursorScreenPos();
+        const float frameH = ImGui::GetFrameHeight();
+        const ImU32 chevronCol = ImGui::GetColorU32(ImGuiCol_Text, 0.65f);
+
+        const bool open = ImGui::BeginCombo(id, labels.empty() ? "" : labels[shown].c_str(), ImGuiComboFlags_NoArrowButton);
+        {
+            // Thin chevron instead of ImGui's solid arrow button
+            const ImVec2 c(r0.x + width - 20.0f, floorf(r0.y + frameH * 0.5f));
+            const float s = 4.5f;
+            const float d = open ? -2.5f : 2.5f;
+            dl->AddLine(ImVec2(c.x - s, c.y - d), ImVec2(c.x, c.y + d), chevronCol, 1.8f);
+            dl->AddLine(ImVec2(c.x, c.y + d), ImVec2(c.x + s, c.y - d), chevronCol, 1.8f);
+        }
+        if (open)
+        {
+            for (int i = 0; i < static_cast<int>(labels.size()); ++i)
+            {
+                const bool selected = (i == index);
+                if (ImGui::Selectable(labels[i].c_str(), selected, 0, ImVec2(0.0f, 26.0f)))
+                {
+                    index = i;
+                    changed = true;
+                }
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (font) ImGui::PopFont();
+        return changed;
     }
 }
 
@@ -34,6 +189,7 @@ void SetupModal::Open() noexcept
     pendingConfig_ = GameSettings::Load();
     isOpen_ = true;
     activeTab_ = 0;
+    anim_["__open"] = 0.0f;
     Logger::Log("SetupModal: Opened (Current settings: " +
         std::to_string(pendingConfig_.widthPixel) + "x" + std::to_string(pendingConfig_.heightPixel) +
         ", fs=" + std::to_string(pendingConfig_.fullScreen ? 1 : 0) + ").");
@@ -83,700 +239,540 @@ void SetupModal::SetSuggestedResolution() noexcept
     Logger::Log("SetupModal: Applied suggested resolution (" + sug.label + ").");
 }
 
-bool SetupModal::SetupButton(
-    const char* id,
-    const char* label,
-    const ImVec2& size,
-    ImU32 accentColor,
-    bool isPrimaryCTA,
-    bool isCheckIcon,
-    bool isExitIcon) noexcept
+float SetupModal::Animate(const std::string& key, bool on, float speed) noexcept
 {
-    ImGui::PushID(id);
-    const bool invisiblePressed = ImGui::InvisibleButton("##sbtn", size);
-    const bool itemClicked = ImGui::IsItemClicked();
-    const bool pressed = invisiblePressed || itemClicked;
-    const bool hovered = ImGui::IsItemHovered();
-    const bool held = ImGui::IsItemActive();
-
-    const ImVec2 p0 = ImGui::GetItemRectMin();
-    const ImVec2 p1 = ImGui::GetItemRectMax();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-
-    ImGuiIO& io = ImGui::GetIO();
-    float dt = io.DeltaTime;
-    if (dt <= 0.0f) dt = 1.0f / 60.0f;
-    if (dt > 0.1f) dt = 0.1f;
-
-    float& hoverVal = buttonHover_[id];
-    const float targetHover = hovered ? 1.0f : 0.0f;
-    hoverVal += (targetHover - hoverVal) * (1.0f - expf(-18.0f * dt));
-
-    const float rounding = (std::min)(size.y * 0.5f, 16.0f);
-    const float yOffset = held ? 1.0f : 0.0f;
-    const ImVec2 drawP0(p0.x, p0.y + yOffset);
-    const ImVec2 drawP1(p1.x, p1.y + yOffset);
-
-    if (isPrimaryCTA)
-    {
-        // Royal Blue CTA Button (Save)
-        const float shadowH = held ? 1.0f : 3.0f;
-        dl->AddRectFilled(
-            ImVec2(p0.x + 1.0f, p0.y + 2.0f),
-            ImVec2(p1.x - 1.0f, p1.y + shadowH),
-            IM_COL32(30, 64, 175, 50),
-            rounding);
-
-        const ImU32 baseTop = IM_COL32(37, 99, 235, 255);
-        const ImU32 baseBottom = IM_COL32(29, 78, 216, 255);
-        const ImU32 hovTop = IM_COL32(59, 130, 246, 255);
-        const ImU32 hovBottom = IM_COL32(37, 99, 235, 255);
-
-        ImU32 colTop = BlendCol(baseTop, hovTop, hoverVal);
-        ImU32 colBottom = BlendCol(baseBottom, hovBottom, hoverVal);
-        if (held)
-        {
-            colTop = IM_COL32(30, 64, 175, 255);
-            colBottom = IM_COL32(29, 78, 216, 255);
-        }
-
-        dl->AddRectFilled(drawP0, drawP1, colBottom, rounding);
-        dl->AddRectFilled(drawP0, ImVec2(drawP1.x, drawP0.y + size.y * 0.5f), colTop, rounding, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(drawP0, drawP1, IM_COL32(191, 219, 254, 230), rounding, 0, 1.2f);
-
-        // Icon + Label
-        ImVec2 textSize = (label && *label) ? ImGui::CalcTextSize(label) : ImVec2(0, 0);
-        const float iconW = isCheckIcon ? 14.0f : 0.0f;
-        const float totalW = textSize.x + (isCheckIcon ? (iconW + 6.0f) : 0.0f);
-        const float textStartX = p0.x + (size.x - totalW) * 0.5f;
-        const float centerY = p0.y + size.y * 0.5f + yOffset;
-
-        if (isCheckIcon)
-        {
-            // Draw Checkmark
-            const ImVec2 cPos(textStartX + iconW * 0.5f, centerY);
-            dl->AddLine(ImVec2(cPos.x - 4.5f, cPos.y), ImVec2(cPos.x - 1.5f, cPos.y + 3.5f), IM_COL32(255, 255, 255, 255), 2.0f);
-            dl->AddLine(ImVec2(cPos.x - 1.5f, cPos.y + 3.5f), ImVec2(cPos.x + 5.0f, cPos.y - 3.5f), IM_COL32(255, 255, 255, 255), 2.0f);
-        }
-
-        if (label && *label)
-        {
-            const float lblX = isCheckIcon ? (textStartX + iconW + 6.0f) : (p0.x + (size.x - textSize.x) * 0.5f);
-            const float lblY = p0.y + (size.y - textSize.y) * 0.5f + yOffset;
-            dl->AddText(ImVec2(lblX + 0.5f, lblY + 1.0f), IM_COL32(15, 23, 42, 160), label);
-            dl->AddText(ImVec2(lblX, lblY), IM_COL32(255, 255, 255, 255), label);
-        }
-    }
-    else if (isExitIcon && (!label || strcmp(label, "X") == 0))
-    {
-        // Close 'X' Button at top-right
-        const ImU32 bgCol = hovered ? IM_COL32(254, 226, 226, 255) : IM_COL32(241, 245, 249, 255);
-        const ImU32 iconCol = hovered ? IM_COL32(220, 38, 38, 255) : IM_COL32(100, 116, 139, 255);
-        dl->AddRectFilled(drawP0, drawP1, bgCol, rounding);
-        dl->AddRect(drawP0, drawP1, hovered ? IM_COL32(248, 113, 113, 200) : IM_COL32(226, 232, 240, 200), rounding, 0, 1.0f);
-
-        const float midX = (drawP0.x + drawP1.x) * 0.5f;
-        const float midY = (drawP0.y + drawP1.y) * 0.5f;
-        const float s = 4.5f;
-        dl->AddLine(ImVec2(midX - s, midY - s), ImVec2(midX + s, midY + s), iconCol, 1.8f);
-        dl->AddLine(ImVec2(midX + s, midY - s), ImVec2(midX - s, midY + s), iconCol, 1.8f);
-    }
-    else
-    {
-        // Standard / Secondary Pill Button (Tabs, Cancel, Defaults)
-        const float shadowH = held ? 0.5f : 2.0f;
-        dl->AddRectFilled(
-            ImVec2(p0.x, p0.y + 1.0f),
-            ImVec2(p1.x, p1.y + shadowH),
-            IM_COL32(50, 80, 120, 25),
-            rounding);
-
-        const ImU32 normFill = IM_COL32(255, 255, 255, 255);
-        const ImU32 hovFill = (accentColor == IM_COL32(37, 99, 235, 255))
-            ? IM_COL32(239, 246, 255, 255)
-            : IM_COL32(248, 250, 252, 255);
-
-        const ImU32 baseFill = BlendCol(normFill, hovFill, hoverVal);
-        const ImU32 borderCol = (accentColor == IM_COL32(37, 99, 235, 255))
-            ? IM_COL32(37, 99, 235, 255)
-            : BlendCol(IM_COL32(203, 213, 225, 255), IM_COL32(148, 163, 184, 255), hoverVal);
-
-        dl->AddRectFilled(drawP0, drawP1, baseFill, rounding);
-        dl->AddRect(drawP0, drawP1, borderCol, rounding, 0, (accentColor == IM_COL32(37, 99, 235, 255)) ? 1.6f : 1.0f);
-
-        // Icon + Label
-        ImVec2 textSize = (label && *label) ? ImGui::CalcTextSize(label) : ImVec2(0, 0);
-        const float iconW = isExitIcon ? 14.0f : 0.0f;
-        const float totalW = textSize.x + (isExitIcon ? (iconW + 6.0f) : 0.0f);
-        const float textStartX = p0.x + (size.x - totalW) * 0.5f;
-        const float centerY = p0.y + size.y * 0.5f + yOffset;
-
-        const ImU32 textCol = (accentColor == IM_COL32(37, 99, 235, 255))
-            ? IM_COL32(29, 78, 216, 255)
-            : BlendCol(IM_COL32(51, 65, 85, 255), IM_COL32(15, 23, 42, 255), hoverVal);
-
-        if (isExitIcon)
-        {
-            // Exit power / close circle
-            const ImVec2 cPos(textStartX + iconW * 0.5f, centerY);
-            dl->AddCircle(cPos, 4.0f, textCol, 12, 1.4f);
-            dl->AddLine(ImVec2(cPos.x, cPos.y - 4.5f), ImVec2(cPos.x, cPos.y - 1.0f), textCol, 1.4f);
-        }
-
-        if (label && *label)
-        {
-            const float lblX = isExitIcon ? (textStartX + iconW + 6.0f) : (p0.x + (size.x - textSize.x) * 0.5f);
-            const float lblY = p0.y + (size.y - textSize.y) * 0.5f + yOffset;
-            dl->AddText(ImVec2(lblX, lblY), textCol, label);
-        }
-    }
-
-    if (hovered)
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-
-    ImGui::PopID();
-    return pressed;
+    float& v = anim_[key];
+    const float dt = (std::min)(ImGui::GetIO().DeltaTime, 0.1f);
+    v += ((on ? 1.0f : 0.0f) - v) * (std::min)(1.0f, dt * speed);
+    if (fabsf(v - (on ? 1.0f : 0.0f)) < 0.002f)
+        v = on ? 1.0f : 0.0f;
+    return v;
 }
 
-bool SetupModal::YellowPillButton(const char* id, const char* label, const ImVec2& size) noexcept
+bool SetupModal::Button(const char* id, const char* label, const ImVec2& pos, const ImVec2& size,
+                        ButtonKind kind, ImFont* font) noexcept
 {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorPos(pos);
     ImGui::PushID(id);
-
-    const bool invisiblePressed = ImGui::InvisibleButton("##ypbtn", size);
-    const bool itemClicked = ImGui::IsItemClicked();
-    const bool pressed = invisiblePressed || itemClicked;
+    const bool pressed = ImGui::InvisibleButton("##btn", size);
     const bool hovered = ImGui::IsItemHovered();
-    const bool active = ImGui::IsItemActive();
+    const bool held = ImGui::IsItemActive();
+    ImGui::PopID();
 
     if (hovered)
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
+    const float anim = Animate(id, hovered);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetItemRectMin();
     const ImVec2 p1 = ImGui::GetItemRectMax();
+    const float rounding = size.y >= 48.0f ? theme::RadiusMd : theme::RadiusSm;
 
-    const float t = static_cast<float>(ImGui::GetTime());
-    const float yOffset = active ? 1.0f : 0.0f;
-    const float rounding = size.y * 0.5f;
-
-    const ImVec2 drawP0(p0.x, p0.y + yOffset);
-    const ImVec2 drawP1(p1.x, p1.y + yOffset);
-
-    // Warm golden glow on hover
-    if (hovered && !active)
+    ImU32 fill = 0;
+    ImU32 border = 0;
+    ImU32 text = theme::Text;
+    switch (kind)
     {
-        const float pulseAlpha = (sinf(t * 5.0f) * 0.5f + 0.5f) * 60.0f + 70.0f;
-        dl->AddRect(
-            ImVec2(drawP0.x - 2.0f, drawP0.y - 2.0f),
-            ImVec2(drawP1.x + 2.0f, drawP1.y + 2.0f),
-            IM_COL32(245, 158, 11, static_cast<int>(pulseAlpha)),
-            rounding + 2.0f, 0, 1.6f);
+    case ButtonKind::Primary:
+    {
+        fill = held ? theme::PrimaryPressed : BlendCol(theme::Primary, theme::PrimaryHover, anim);
+        text = theme::OnPrimary;
+        const int a = 50 + static_cast<int>(anim * 40.0f);
+        dl->AddRectFilled(ImVec2(p0.x + 4.0f, p0.y + 6.0f), ImVec2(p1.x - 4.0f, p1.y + 4.0f), WithAlpha(theme::Primary, a), rounding);
+        break;
+    }
+    case ButtonKind::Secondary:
+        fill = held ? theme::PrimarySoft : BlendCol(theme::Surface, theme::SurfaceAlt, anim);
+        border = BlendCol(theme::BorderStrong, theme::Primary, anim * 0.7f);
+        break;
+    case ButtonKind::Ghost:
+        fill = BlendCol(WithAlpha(theme::PrimarySoft, 0), theme::PrimarySoft, held ? 1.0f : anim);
+        text = BlendCol(theme::TextMuted, theme::Text, anim);
+        break;
+    case ButtonKind::Chrome:
+        fill = BlendCol(theme::Chrome, theme::PrimarySoft, held ? 1.0f : anim);
+        text = theme::TextMuted;
+        break;
     }
 
-    // Shadow
-    const float shadowH = active ? 1.0f : 2.5f;
-    dl->AddRectFilled(
-        ImVec2(p0.x + 1.0f, p0.y + 1.5f),
-        ImVec2(p1.x - 1.0f, p1.y + shadowH),
-        IM_COL32(180, 83, 9, 50),
-        rounding);
-
-    // Amber / Yellow gradient
-    const ImU32 colTop = hovered ? IM_COL32(254, 240, 138, 255) : IM_COL32(253, 224, 71, 255);
-    const ImU32 colBottom = hovered ? IM_COL32(245, 158, 11, 255) : IM_COL32(217, 119, 6, 255);
-    const ImU32 colBorder = hovered ? IM_COL32(245, 158, 11, 255) : IM_COL32(202, 138, 4, 255);
-
-    dl->AddRectFilled(drawP0, drawP1, colBottom, rounding);
-    dl->AddRectFilled(drawP0, ImVec2(drawP1.x, drawP0.y + size.y * 0.5f), colTop, rounding, ImDrawFlags_RoundCornersTop);
-    dl->AddRect(drawP0, drawP1, colBorder, rounding, 0, 1.2f);
+    if ((fill >> IM_COL32_A_SHIFT) & 0xFF)
+        dl->AddRectFilled(p0, p1, fill, rounding);
+    if (border)
+        dl->AddRect(p0, p1, border, rounding, 0, 1.0f);
 
     if (label && *label)
     {
-        const ImVec2 textSize = ImGui::CalcTextSize(label);
-        const float textX = drawP0.x + (size.x - textSize.x) * 0.5f;
-        const float textY = drawP0.y + (size.y - textSize.y) * 0.5f;
-
-        dl->AddText(ImVec2(textX + 0.5f, textY + 1.0f), IM_COL32(255, 255, 255, 180), label);
-        dl->AddText(ImVec2(textX, textY), IM_COL32(120, 53, 15, 255), label);
+        if (font) ImGui::PushFont(font);
+        const std::string shown = FitText(label, size.x - 12.0f);
+        const ImVec2 ts = ImGui::CalcTextSize(shown.c_str());
+        dl->AddText(ImVec2(floorf(p0.x + (size.x - ts.x) * 0.5f), floorf(p0.y + (size.y - ts.y) * 0.5f)), text, shown.c_str());
+        if (font) ImGui::PopFont();
     }
-
-    ImGui::PopID();
     return pressed;
 }
 
-void SetupModal::Render(ImFont* fontRegular, ImFont* fontBold, ImFont* fontSmall, const ImVec2& parentSize) noexcept
+bool SetupModal::CloseButton(const ImVec2& pos, float size) noexcept
+{
+    const bool pressed = Button("##settings_close", "", pos, ImVec2(size, size), ButtonKind::Chrome, nullptr);
+    const float anim = anim_["##settings_close"];
+    const ImVec2 p0 = ImGui::GetItemRectMin();
+    const ImVec2 c(p0.x + size * 0.5f, p0.y + size * 0.5f);
+    const float s = 5.0f;
+    const ImU32 col = BlendCol(theme::TextMuted, theme::Text, anim);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddLine(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), col, 1.6f);
+    dl->AddLine(ImVec2(c.x + s, c.y - s), ImVec2(c.x - s, c.y + s), col, 1.6f);
+    return pressed;
+}
+
+void SetupModal::Tabs(const ImVec2& pos, float width, ImFont* font) noexcept
+{
+    const std::string titles[4] = {
+        lang::GetString("settings_tab_video"),
+        lang::GetString("settings_tab_audio"),
+        lang::GetString("settings_tab_graphics"),
+        lang::GetString("settings_tab_language"),
+    };
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetWindowPos();
+    const ImVec2 p0(origin.x + pos.x, origin.y + pos.y);
+    dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + kTabsH), theme::Chrome, theme::RadiusSm + 2.0f);
+
+    // Segments share the free space equally on top of their text, so long labels
+    // (pt-br "Graficos e captura") keep their full width instead of being cut.
+    const float inner = 4.0f;
+    const float avail = width - inner * 2.0f;
+    float textW[4];
+    float sum = 0.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        textW[i] = TextWidth(font, titles[i]);
+        sum += textW[i];
+    }
+    const bool proportional = sum + 4 * 16.0f <= avail;
+    const float extra = proportional ? (avail - sum) / 4.0f : 0.0f;
+
+    float x = pos.x + inner;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float segW = proportional ? textW[i] + extra : avail / 4.0f;
+        const ImVec2 segPos(x, pos.y + inner);
+        const ImVec2 segSize(segW, kTabsH - inner * 2.0f);
+        const std::string id = "##settings_tab_" + std::to_string(i);
+
+        ImGui::SetCursorPos(segPos);
+        if (ImGui::InvisibleButton(id.c_str(), segSize))
+            activeTab_ = i;
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+        const bool active = (activeTab_ == i);
+        const float sel = Animate(id + "_sel", active, 18.0f);
+        const float hov = Animate(id, hovered && !active);
+        const ImVec2 s0 = ImGui::GetItemRectMin();
+        const ImVec2 s1 = ImGui::GetItemRectMax();
+
+        if (sel > 0.0f)
+        {
+            dl->AddRectFilled(ImVec2(s0.x, s0.y + 1.0f), ImVec2(s1.x, s1.y + 1.5f), WithAlpha(theme::Shadow, static_cast<int>(40 * sel)), theme::RadiusSm);
+            dl->AddRectFilled(s0, s1, WithAlpha(theme::Surface, static_cast<int>(255 * sel)), theme::RadiusSm);
+        }
+        else if (hov > 0.0f)
+        {
+            dl->AddRectFilled(s0, s1, WithAlpha(theme::Surface, static_cast<int>(130 * hov)), theme::RadiusSm);
+        }
+
+        const ImU32 textCol = BlendCol(BlendCol(theme::TextMuted, theme::Text, hov), theme::Primary, sel);
+        if (font) ImGui::PushFont(font);
+        const std::string shown = FitText(titles[i], segW - 12.0f);
+        const ImVec2 ts = ImGui::CalcTextSize(shown.c_str());
+        dl->AddText(ImVec2(floorf(s0.x + (segW - ts.x) * 0.5f), floorf(s0.y + (segSize.y - ts.y) * 0.5f)), textCol, shown.c_str());
+        if (font) ImGui::PopFont();
+
+        x += segW;
+    }
+}
+
+bool SetupModal::ToggleRow(const char* id, const char* label, const char* hint, bool* value,
+                           const ImVec2& pos, float width, float height, const Fonts& fonts) noexcept
+{
+    ImGui::SetCursorPos(pos);
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(width, height));
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered)
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    if (pressed)
+        *value = !*value;
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p0 = ImGui::GetItemRectMin();
+    const ImVec2 p1 = ImGui::GetItemRectMax();
+
+    const float hov = Animate(std::string(id) + "_hov", hovered);
+    if (hov > 0.0f)
+        dl->AddRectFilled(ImVec2(p0.x + 4.0f, p0.y + 4.0f), ImVec2(p1.x - 4.0f, p1.y - 4.0f),
+                          WithAlpha(theme::SurfaceAlt, static_cast<int>(255 * hov)), theme::RadiusSm);
+
+    // Switch
+    const float sw = 40.0f, sh = 22.0f;
+    const ImVec2 t0(p1.x - 16.0f - sw, floorf(p0.y + (height - sh) * 0.5f));
+    const ImVec2 t1(t0.x + sw, t0.y + sh);
+    const float on = Animate(std::string(id) + "_on", *value, 16.0f);
+    dl->AddRectFilled(t0, t1, BlendCol(theme::BorderStrong, theme::Primary, on), sh * 0.5f);
+    const float r = sh * 0.5f - 3.0f;
+    const ImVec2 knob(t0.x + 3.0f + r + (sw - 6.0f - 2.0f * r) * on, t0.y + sh * 0.5f);
+    dl->AddCircleFilled(ImVec2(knob.x, knob.y + 1.0f), r, WithAlpha(theme::Text, 40), 20);
+    dl->AddCircleFilled(knob, r, theme::Surface, 20);
+
+    // Text
+    const float textX = p0.x + 16.0f;
+    const float textMaxW = (t0.x - 16.0f) - textX;
+    ImFont* labelFont = Or(fonts.body, fonts.label);
+    if (hint && *hint)
+    {
+        PaintText(dl, labelFont, ImVec2(textX, p0.y + 10.0f), theme::Text, label, textMaxW);
+        PaintText(dl, fonts.caption, ImVec2(textX, p0.y + 32.0f), theme::TextMuted, hint, textMaxW);
+    }
+    else
+    {
+        if (labelFont) ImGui::PushFont(labelFont);
+        const float th = ImGui::GetFontSize();
+        if (labelFont) ImGui::PopFont();
+        PaintText(dl, labelFont, ImVec2(textX, p0.y + (height - th) * 0.5f), theme::Text, label, textMaxW);
+    }
+    return pressed;
+}
+
+void SetupModal::RenderVideoTab(const ImVec2& o, float width, const Fonts& fonts) noexcept
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+
+    // Header row: label + "Detect" button
+    PaintText(dl, fonts.label, ImVec2(wp.x + o.x, wp.y + o.y + 4.0f), theme::Text, lang::GetString("settings_resolution"), width - 140.0f);
+
+    const std::string detect = lang::GetString("settings_suggested_btn");
+    const float detectW = (std::max)(96.0f, TextWidth(fonts.label, detect) + 32.0f);
+    if (Button("##settings_detect", detect.c_str(), ImVec2(o.x + width - detectW, o.y - 2.0f), ImVec2(detectW, 30.0f),
+               ButtonKind::Secondary, fonts.label))
+    {
+        SetSuggestedResolution();
+    }
+    if (ImGui::IsItemHovered())
+    {
+        const auto sug = GameSettings::GetSuggestedResolution();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
+        ImGui::SetTooltip("%s", sug.label.c_str());
+        ImGui::PopStyleVar();
+    }
+
+    // Resolution dropdown
+    std::vector<ResolutionOption> resolutions = GameSettings::GetSupportedResolutions();
+    int current = -1;
+    for (size_t i = 0; i < resolutions.size(); ++i)
+    {
+        if (resolutions[i].width == pendingConfig_.widthPixel && resolutions[i].height == pendingConfig_.heightPixel)
+        {
+            current = static_cast<int>(i);
+            break;
+        }
+    }
+    if (current < 0 && pendingConfig_.widthPixel > 0 && pendingConfig_.heightPixel > 0)
+    {
+        ResolutionOption custom;
+        custom.width = pendingConfig_.widthPixel;
+        custom.height = pendingConfig_.heightPixel;
+        custom.label = std::to_string(custom.width) + " x " + std::to_string(custom.height) +
+                       " (" + lang::GetString("settings_custom_res") + ")";
+        resolutions.push_back(custom);
+        current = static_cast<int>(resolutions.size() - 1);
+    }
+    if (current < 0)
+        current = 0;
+
+    std::vector<std::string> labels;
+    labels.reserve(resolutions.size());
+    for (const auto& r : resolutions)
+        labels.push_back(r.label);
+
+    {
+        ComboStyle style;
+        if (Dropdown("##resolution_combo", labels, current, ImVec2(o.x, o.y + 36.0f), width, fonts.body) &&
+            current < static_cast<int>(resolutions.size()))
+        {
+            pendingConfig_.widthPixel = resolutions[current].width;
+            pendingConfig_.heightPixel = resolutions[current].height;
+        }
+    }
+
+    PaintText(dl, fonts.caption, ImVec2(wp.x + o.x + 2.0f, wp.y + o.y + 84.0f), theme::TextMuted,
+             lang::GetString("settings_resolution_tip"), width - 4.0f, true);
+
+    // Toggles
+    const float listY = o.y + 128.0f;
+    DrawList(dl, ImVec2(wp.x + o.x, wp.y + listY), width, 1);
+    ToggleRow("##toggle_fullscreen", lang::GetString("settings_fullscreen").c_str(),
+              lang::GetString("settings_fullscreen_hint").c_str(), &pendingConfig_.fullScreen,
+              ImVec2(o.x, listY), width, kRowH, fonts);
+}
+
+void SetupModal::RenderAudioTab(const ImVec2& o, float width, const Fonts& fonts) noexcept
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+
+    DrawList(dl, ImVec2(wp.x + o.x, wp.y + o.y), width, 2);
+    ToggleRow("##toggle_sound", lang::GetString("settings_sound_enable").c_str(),
+              lang::GetString("settings_sound_hint").c_str(), &pendingConfig_.useSound,
+              ImVec2(o.x, o.y), width, kRowH, fonts);
+    ToggleRow("##toggle_stereo", lang::GetString("settings_sound_stereo").c_str(), nullptr,
+              &pendingConfig_.soundStereo, ImVec2(o.x, o.y + kRowH), width, kRowH, fonts);
+
+    const float gap = 16.0f;
+    const float colW = (width - gap) * 0.5f;
+    const float labelY = o.y + 2.0f * kRowH + 22.0f;
+    PaintText(dl, fonts.label, ImVec2(wp.x + o.x, wp.y + labelY), theme::Text, lang::GetString("settings_sound_freq"), colW);
+    PaintText(dl, fonts.label, ImVec2(wp.x + o.x + colW + gap, wp.y + labelY), theme::Text, lang::GetString("settings_sound_bit"), colW);
+
+    ComboStyle style;
+    const std::vector<std::string> freq = { lang::GetString("settings_freq_high"), lang::GetString("settings_freq_low") };
+    int freqIdx = (pendingConfig_.soundFrequency == 22050) ? 1 : 0;
+    if (Dropdown("##freq_combo", freq, freqIdx, ImVec2(o.x, labelY + 26.0f), colW, fonts.body))
+        pendingConfig_.soundFrequency = (freqIdx == 1) ? 22050 : 44100;
+
+    const std::vector<std::string> bits = { lang::GetString("settings_bit_high"), lang::GetString("settings_bit_low") };
+    int bitIdx = (pendingConfig_.soundBit == 8) ? 1 : 0;
+    if (Dropdown("##bit_combo", bits, bitIdx, ImVec2(o.x + colW + gap, labelY + 26.0f), colW, fonts.body))
+        pendingConfig_.soundBit = (bitIdx == 1) ? 8 : 16;
+}
+
+void SetupModal::RenderGraphicsTab(const ImVec2& o, float width, const Fonts& fonts) noexcept
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+
+    DrawList(dl, ImVec2(wp.x + o.x, wp.y + o.y), width, 2);
+    ToggleRow("##toggle_3d", lang::GetString("settings_3d_effect").c_str(),
+              lang::GetString("settings_3d_hint").c_str(), &pendingConfig_.use3dEffect,
+              ImVec2(o.x, o.y), width, kRowH, fonts);
+    ToggleRow("##toggle_map", lang::GetString("settings_map_effect").c_str(),
+              lang::GetString("settings_map_hint").c_str(), &pendingConfig_.useMapEffect,
+              ImVec2(o.x, o.y + kRowH), width, kRowH, fonts);
+
+    const float gap = 16.0f;
+    const float colW = (width - gap) * 0.5f;
+    const float labelY = o.y + 2.0f * kRowH + 22.0f;
+    PaintText(dl, fonts.label, ImVec2(wp.x + o.x, wp.y + labelY), theme::Text, lang::GetString("settings_capture_format"), colW);
+    PaintText(dl, fonts.label, ImVec2(wp.x + o.x + colW + gap, wp.y + labelY), theme::Text, lang::GetString("settings_capture_quality"), colW);
+
+    ComboStyle style;
+    static const char* kFormats[2] = { "JPG", "BMP" };
+    const std::vector<std::string> formats = { kFormats[0], kFormats[1] };
+    int fmtIdx = (_stricmp(pendingConfig_.captureFormat.c_str(), "BMP") == 0) ? 1 : 0;
+    if (Dropdown("##fmt_combo", formats, fmtIdx, ImVec2(o.x, labelY + 26.0f), colW, fonts.body))
+        pendingConfig_.captureFormat = kFormats[fmtIdx];
+
+    // Registry values stay in English; only the shown labels are translated.
+    static const char* kQualities[4] = { "Low", "Middle", "High", "Very High" };
+    const std::vector<std::string> qualities = {
+        lang::GetString("settings_quality_low"), lang::GetString("settings_quality_middle"),
+        lang::GetString("settings_quality_high"), lang::GetString("settings_quality_very_high"),
+    };
+    int qualIdx = 3;
+    for (int q = 0; q < 4; ++q)
+    {
+        if (_stricmp(pendingConfig_.captureQuality.c_str(), kQualities[q]) == 0)
+        {
+            qualIdx = q;
+            break;
+        }
+    }
+    const bool isBmp = (fmtIdx == 1);
+    ImGui::BeginDisabled(isBmp);
+    if (Dropdown("##qual_combo", qualities, qualIdx, ImVec2(o.x + colW + gap, labelY + 26.0f), colW, fonts.body))
+        pendingConfig_.captureQuality = kQualities[qualIdx];
+    ImGui::EndDisabled();
+    if (isBmp)
+    {
+        PaintText(dl, fonts.caption, ImVec2(wp.x + o.x + colW + gap + 2.0f, wp.y + labelY + 72.0f), theme::TextMuted,
+                 lang::GetString("settings_quality_hint"), colW - 4.0f);
+    }
+}
+
+void SetupModal::RenderLanguageTab(const ImVec2& o, float width, const Fonts& fonts) noexcept
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+
+    PaintText(dl, fonts.label, ImVec2(wp.x + o.x, wp.y + o.y), theme::Text, lang::GetString("settings_lang_label"), width);
+    PaintText(dl, fonts.caption, ImVec2(wp.x + o.x, wp.y + o.y + 22.0f), theme::TextMuted, lang::GetString("settings_lang_hint"), width);
+
+    const std::string currentLang = lang::GetCurrentLanguage();
+    const auto languages = lang::GetAvailableLanguages();
+    const float rowH = 50.0f;
+    float y = o.y + 52.0f;
+
+    for (size_t i = 0; i < languages.size(); ++i)
+    {
+        const auto& info = languages[i];
+        const std::string id = "##lang_row_" + info.code;
+        const bool selected = (currentLang == info.code);
+
+        ImGui::SetCursorPos(ImVec2(o.x, y));
+        const bool pressed = ImGui::InvisibleButton(id.c_str(), ImVec2(width, rowH));
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        const float hov = Animate(id, hovered && !selected);
+        const float sel = Animate(id + "_sel", selected, 18.0f);
+
+        const ImVec2 p0 = ImGui::GetItemRectMin();
+        const ImVec2 p1 = ImGui::GetItemRectMax();
+        const ImU32 fill = BlendCol(BlendCol(theme::Surface, theme::SurfaceHover, hov), theme::SurfaceAlt, sel);
+        const ImU32 border = BlendCol(BlendCol(theme::Border, theme::BorderStrong, hov), theme::Primary, sel);
+        dl->AddRectFilled(p0, p1, fill, theme::RadiusSm + 2.0f);
+        dl->AddRect(p0, p1, border, theme::RadiusSm + 2.0f, 0, selected ? 1.5f : 1.0f);
+
+        // Radio indicator
+        const ImVec2 c(p1.x - 26.0f, p0.y + rowH * 0.5f);
+        if (sel > 0.5f)
+        {
+            dl->AddCircleFilled(c, 10.0f, theme::Primary, 24);
+            dl->AddLine(ImVec2(c.x - 4.5f, c.y + 0.5f), ImVec2(c.x - 1.5f, c.y + 3.5f), theme::OnPrimary, 2.0f);
+            dl->AddLine(ImVec2(c.x - 1.5f, c.y + 3.5f), ImVec2(c.x + 4.5f, c.y - 3.0f), theme::OnPrimary, 2.0f);
+        }
+        else
+        {
+            dl->AddCircle(c, 9.5f, BlendCol(theme::BorderStrong, theme::Primary, hov * 0.6f), 24, 1.5f);
+        }
+
+        const float textMaxW = width - 16.0f - 52.0f;
+        PaintText(dl, fonts.label, ImVec2(p0.x + 16.0f, p0.y + 8.0f), theme::Text, info.displayName, textMaxW);
+        std::string code = info.code;
+        std::transform(code.begin(), code.end(), code.begin(), [](unsigned char ch) { return static_cast<char>(toupper(ch)); });
+        PaintText(dl, fonts.caption, ImVec2(p0.x + 16.0f, p0.y + 28.0f), theme::TextMuted, code, textMaxW);
+
+        if (pressed && !selected)
+        {
+            lang::SetLanguage(info.code);
+            if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
+            {
+                std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
+                LauncherState::fileString = lang::GetString("launcher_worker_complete");
+            }
+        }
+        y += rowH + 8.0f;
+    }
+}
+
+void SetupModal::Render(const Fonts& fontsIn, const ImVec2& parentSize) noexcept
 {
     if (!isOpen_)
         return;
 
-    const float modalW = 492.0f;
-    const float modalH = 432.0f;
-    const float modalX = (parentSize.x - modalW) * 0.5f;
-    const float modalY = (parentSize.y - modalH) * 0.5f;
+    Fonts fonts = fontsIn;
+    fonts.label = Or(fonts.label, fonts.body);
+    fonts.caption = Or(fonts.caption, fonts.body);
+    fonts.title = Or(fonts.title, fonts.label);
 
-    // Independent top-level ImGui window with Z-order priority (No background darkening, no stray lines)
-    ImGui::SetNextWindowPos(ImVec2(modalX, modalY));
-    ImGui::SetNextWindowSize(ImVec2(modalW, modalH));
-
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
-                                   ImGuiWindowFlags_NoMove |
-                                   ImGuiWindowFlags_NoResize |
-                                   ImGuiWindowFlags_NoSavedSettings |
-                                   ImGuiWindowFlags_NoBackground |
-                                   ImGuiWindowFlags_NoScrollbar |
+    // Full-size overlay window: dims the launcher and keeps it from reacting to the mouse.
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(parentSize);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
                                    ImGuiWindowFlags_NoScrollWithMouse;
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const bool visible = ImGui::Begin("##SetupModalWindow", nullptr, nullptr, flags);
+    ImGui::PopStyleVar(2);
 
-    if (ImGui::Begin("##SetupModalWindow", nullptr, nullptr, flags))
+    if (visible)
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 cardP0 = ImGui::GetWindowPos();
-        const ImVec2 cardP1(cardP0.x + modalW, cardP0.y + modalH);
-        const float cardRounding = 12.0f;
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const float appear = Animate("__open", true, 16.0f);
 
-        // 1. Soft Card Drop Shadow (Unclipped, realistic multi-pass elevation shadow around the modal card)
-        dl->PushClipRectFullScreen();
-        const struct ShadowPass {
-            float offsetX;
-            float offsetY;
-            float spread;
-            int alpha;
-        } shadowPasses[] = {
-            { 0.0f, 18.0f, 24.0f,  8 },
-            { 0.0f, 14.0f, 18.0f, 14 },
-            { 0.0f, 10.0f, 13.0f, 22 },
-            { 0.0f,  6.0f,  8.0f, 32 },
-            { 0.0f,  3.0f,  4.0f, 45 },
-            { 0.0f,  1.0f,  2.0f, 60 }
-        };
+        // Scrim
+        dl->AddRectFilled(wp, ImVec2(wp.x + parentSize.x, wp.y + parentSize.y),
+                          WithAlpha(theme::Scrim, static_cast<int>(((theme::Scrim >> IM_COL32_A_SHIFT) & 0xFF) * appear)),
+                          theme::WindowRounding);
 
-        for (const auto& pass : shadowPasses)
+        // Card (slides up a few pixels while fading in)
+        const float cx = floorf((parentSize.x - kModalW) * 0.5f);
+        const float cy = floorf((parentSize.y - kModalH) * 0.5f + (1.0f - appear) * 10.0f);
+        const ImVec2 c0(wp.x + cx, wp.y + cy);
+        const ImVec2 c1(c0.x + kModalW, c0.y + kModalH);
+
+        for (int i = 0; i < 6; ++i)
         {
-            dl->AddRectFilled(
-                ImVec2(cardP0.x - pass.spread + pass.offsetX, cardP0.y - pass.spread + pass.offsetY),
-                ImVec2(cardP1.x + pass.spread + pass.offsetX, cardP1.y + pass.spread + pass.offsetY),
-                IM_COL32(0, 0, 0, pass.alpha),
-                cardRounding + pass.spread);
+            const float spread = 2.0f + i * 4.0f;
+            const int alpha = static_cast<int>((16 - i * 2) * appear);
+            dl->AddRectFilled(ImVec2(c0.x - spread, c0.y - spread + 6.0f + i * 2.0f),
+                              ImVec2(c1.x + spread, c1.y + spread + 6.0f + i * 2.0f),
+                              WithAlpha(theme::Shadow, alpha), theme::RadiusLg + spread);
         }
-        dl->PopClipRect();
+        dl->AddRectFilled(c0, c1, theme::Surface, theme::RadiusLg);
+        dl->AddRect(c0, c1, theme::Border, theme::RadiusLg, 0, 1.0f);
 
-        // 2. Card Background & Subtle Border
-        dl->AddRectFilled(cardP0, cardP1, IM_COL32(255, 255, 255, 255), cardRounding);
-        dl->AddRect(cardP0, cardP1, IM_COL32(203, 213, 225, 255), cardRounding, 0, 1.0f);
-
-        // 3. Header Background & Internal Separator Line (strictly within card bounds)
-        const float headerH = 46.0f;
-        dl->AddRectFilled(
-            cardP0,
-            ImVec2(cardP1.x, cardP0.y + headerH),
-            IM_COL32(240, 246, 252, 255),
-            cardRounding,
-            ImDrawFlags_RoundCornersTop);
-        dl->AddLine(
-            ImVec2(cardP0.x, cardP0.y + headerH),
-            ImVec2(cardP1.x, cardP0.y + headerH),
-            IM_COL32(218, 228, 239, 255),
-            1.0f);
-
-        // Header Title
-        if (fontBold) ImGui::PushFont(fontBold);
-        dl->AddText(
-            ImVec2(cardP0.x + 18.0f, cardP0.y + 8.0f),
-            IM_COL32(15, 23, 42, 255),
-            lang::GetString("settings_title").c_str());
-        if (fontBold) ImGui::PopFont();
-
-        if (fontSmall) ImGui::PushFont(fontSmall);
-        dl->AddText(
-            ImVec2(cardP0.x + 18.0f, cardP0.y + 26.0f),
-            IM_COL32(100, 116, 139, 255),
-            "HKCU\\SOFTWARE\\Ntreev\\Trickster_NT\\Setup");
-        if (fontSmall) ImGui::PopFont();
-
-        // Close 'X' Button at top-right of modal
-        ImGui::SetCursorPos(ImVec2(modalW - 36.0f, 9.0f));
-        if (SetupButton("##settings_close_x", "X", ImVec2(28.0f, 28.0f), IM_COL32(220, 38, 38, 255), false, false, true))
-        {
+        // Header
+        const float closeSize = 32.0f;
+        PaintText(dl, fonts.title, ImVec2(c0.x + kPad, c0.y + 20.0f), theme::Text, lang::GetString("settings_title"),
+                 kModalW - kPad * 2.0f - closeSize - 12.0f);
+        PaintText(dl, fonts.caption, ImVec2(c0.x + kPad, c0.y + 50.0f), theme::TextMuted, lang::GetString("settings_subtitle"),
+                 kModalW - kPad * 2.0f - closeSize - 12.0f);
+        if (CloseButton(ImVec2(cx + kModalW - kPad - closeSize, cy + 20.0f), closeSize))
             Close();
+
+        // Tabs + content
+        const float contentW = kModalW - kPad * 2.0f;
+        Tabs(ImVec2(cx + kPad, cy + kTabsY), contentW, fonts.label);
+
+        const ImVec2 contentOrigin(cx + kPad, cy + kContentY);
+        switch (activeTab_)
+        {
+        case 0: RenderVideoTab(contentOrigin, contentW, fonts); break;
+        case 1: RenderAudioTab(contentOrigin, contentW, fonts); break;
+        case 2: RenderGraphicsTab(contentOrigin, contentW, fonts); break;
+        default: RenderLanguageTab(contentOrigin, contentW, fonts); break;
         }
 
-        // 4. Tab Switchers
-        const float tabY = headerH + 10.0f;
-        const float tabH = 30.0f;
-        const float tabW = (modalW - 36.0f - 24.0f) / 4.0f;
+        // Footer
+        const float footerTop = kModalH - kFooterH;
+        dl->AddLine(ImVec2(c0.x, floorf(c0.y + footerTop) + 0.5f), ImVec2(c1.x, floorf(c0.y + footerTop) + 0.5f), theme::Border, 1.0f);
 
-        const std::string tabTitles[4] = {
-            lang::GetString("settings_tab_video"),
-            lang::GetString("settings_tab_audio"),
-            lang::GetString("settings_tab_graphics"),
-            lang::GetString("settings_tab_language")
-        };
+        const float btnH = 40.0f;
+        const float btnY = cy + footerTop + (kFooterH - btnH) * 0.5f;
+        const std::string saveText = lang::GetString("settings_save");
+        const std::string cancelText = lang::GetString("settings_cancel");
+        const std::string defaultsText = lang::GetString("settings_defaults");
+        const float saveW = (std::max)(120.0f, TextWidth(fonts.label, saveText) + 40.0f);
+        const float cancelW = (std::max)(110.0f, TextWidth(fonts.label, cancelText) + 40.0f);
+        const float defaultsW = TextWidth(fonts.label, defaultsText) + 32.0f;
 
-        if (fontSmall) ImGui::PushFont(fontSmall);
-        for (int i = 0; i < 4; ++i)
-        {
-            const float tabX = 18.0f + i * (tabW + 8.0f);
-            ImGui::SetCursorPos(ImVec2(tabX, tabY));
-            const bool isActiveTab = (activeTab_ == i);
-            const std::string tabId = "##tab_btn_" + std::to_string(i);
+        bool save = false, cancel = false, defaults = false;
+        if (Button("##btn_settings_defaults", defaultsText.c_str(), ImVec2(cx + kPad - 8.0f, btnY), ImVec2(defaultsW, btnH),
+                   ButtonKind::Ghost, fonts.label))
+            defaults = true;
+        if (Button("##btn_settings_cancel", cancelText.c_str(), ImVec2(cx + kModalW - kPad - saveW - 10.0f - cancelW, btnY),
+                   ImVec2(cancelW, btnH), ButtonKind::Secondary, fonts.label))
+            cancel = true;
+        if (Button("##btn_settings_save", saveText.c_str(), ImVec2(cx + kModalW - kPad - saveW, btnY), ImVec2(saveW, btnH),
+                   ButtonKind::Primary, fonts.label))
+            save = true;
 
-            const ImU32 tabAccent = isActiveTab ? IM_COL32(37, 99, 235, 255) : IM_COL32(226, 232, 240, 255);
-            if (SetupButton(tabId.c_str(), tabTitles[i].c_str(), ImVec2(tabW, tabH), tabAccent, isActiveTab))
-            {
-                activeTab_ = i;
-            }
-        }
-        if (fontSmall) ImGui::PopFont();
+        if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            cancel = true;
 
-        // 5. Content Area
-        const float contentX = 18.0f;
-        const float contentY = tabY + tabH + 12.0f;
-        const float contentW = modalW - 36.0f;
-        const float contentH = 250.0f;
-
-        dl->AddRectFilled(
-            ImVec2(cardP0.x + contentX, cardP0.y + contentY),
-            ImVec2(cardP0.x + contentX + contentW, cardP0.y + contentY + contentH),
-            IM_COL32(248, 250, 252, 255),
-            8.0f);
-        dl->AddRect(
-            ImVec2(cardP0.x + contentX, cardP0.y + contentY),
-            ImVec2(cardP0.x + contentX + contentW, cardP0.y + contentY + contentH),
-            IM_COL32(226, 232, 240, 255),
-            8.0f,
-            0,
-            1.0f);
-
-        // Styling for inputs inside the content card
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 6.0f));
-
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(255, 255, 255, 255));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, IM_COL32(241, 245, 249, 255));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, IM_COL32(230, 240, 255, 255));
-        ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(203, 213, 225, 255));
-        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(15, 23, 42, 255));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, IM_COL32(37, 99, 235, 255));
-        ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(224, 242, 254, 255));
-        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(186, 230, 253, 255));
-        ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(125, 211, 252, 255));
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(255, 255, 255, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(241, 245, 249, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(203, 213, 225, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, IM_COL32(148, 163, 184, 255));
-        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, IM_COL32(100, 116, 139, 255));
-
-        // ── Tab 0: Video & Display ──
-        if (activeTab_ == 0)
-        {
-            float curY = contentY + 16.0f;
-
-            // Resolution Header & Suggested Button
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontBold) ImGui::PushFont(fontBold);
-            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_resolution").c_str());
-            if (fontBold) ImGui::PopFont();
-
-            const auto suggestedRes = GameSettings::GetSuggestedResolution();
-            const std::string suggestedLabel = lang::GetString("settings_suggested_btn");
-            const float suggestedBtnW = 96.0f;
-            const float suggestedBtnH = 22.0f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + contentW - 16.0f - suggestedBtnW, curY - 2.0f));
-            if (fontSmall) ImGui::PushFont(fontSmall);
-            if (YellowPillButton("##btn_suggested_res", suggestedLabel.c_str(), ImVec2(suggestedBtnW, suggestedBtnH)))
-            {
-                SetSuggestedResolution();
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
-                ImGui::SetTooltip("%s: %s", lang::GetString("settings_suggested_btn").c_str(), suggestedRes.label.c_str());
-                ImGui::PopStyleVar();
-            }
-            if (fontSmall) ImGui::PopFont();
-            curY += 26.0f;
-
-            // Resolution Combo Box
-            const auto& baseResolutions = GameSettings::GetSupportedResolutions();
-            std::vector<ResolutionOption> resolutions = baseResolutions;
-            bool foundRes = false;
-            int currentResIdx = 1;
-            for (size_t i = 0; i < resolutions.size(); ++i)
-            {
-                if (resolutions[i].width == pendingConfig_.widthPixel &&
-                    resolutions[i].height == pendingConfig_.heightPixel)
-                {
-                    currentResIdx = static_cast<int>(i);
-                    foundRes = true;
-                    break;
-                }
-            }
-
-            if (!foundRes && pendingConfig_.widthPixel > 0 && pendingConfig_.heightPixel > 0)
-            {
-                ResolutionOption customRes;
-                customRes.width = pendingConfig_.widthPixel;
-                customRes.height = pendingConfig_.heightPixel;
-                customRes.label = std::to_string(customRes.width) + " x " + std::to_string(customRes.height) + " (Custom)";
-                resolutions.push_back(customRes);
-                currentResIdx = static_cast<int>(resolutions.size() - 1);
-            }
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            ImGui::SetNextItemWidth(contentW - 32.0f);
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            if (ImGui::BeginCombo("##resolution_combo", resolutions[currentResIdx].label.c_str()))
-            {
-                for (size_t i = 0; i < resolutions.size(); ++i)
-                {
-                    const bool isSelected = (currentResIdx == static_cast<int>(i));
-                    if (ImGui::Selectable(resolutions[i].label.c_str(), isSelected))
-                    {
-                        pendingConfig_.widthPixel = resolutions[i].width;
-                        pendingConfig_.heightPixel = resolutions[i].height;
-                    }
-                    if (isSelected)
-                        ImGui::SetItemDefaultFocus();
-                }
-                ImGui::EndCombo();
-            }
-            if (fontRegular) ImGui::PopFont();
-            curY += 40.0f;
-
-            // Full Screen Checkbox
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            ImGui::Checkbox(lang::GetString("settings_fullscreen").c_str(), &pendingConfig_.fullScreen);
-            if (fontRegular) ImGui::PopFont();
-            curY += 34.0f;
-
-            // Tip note
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontSmall) ImGui::PushFont(fontSmall);
-            ImGui::TextColored(
-                ImVec4(0.40f, 0.48f, 0.58f, 1.0f),
-                "Tip: Select 1024x768 for classic 4:3 or 1280x720 / 1920x1080\nfor widescreen monitors.");
-            if (fontSmall) ImGui::PopFont();
-        }
-        // ── Tab 1: Audio ──
-        else if (activeTab_ == 1)
-        {
-            float curY = contentY + 16.0f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            ImGui::Checkbox(lang::GetString("settings_sound_enable").c_str(), &pendingConfig_.useSound);
-            curY += 32.0f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            ImGui::Checkbox(lang::GetString("settings_sound_stereo").c_str(), &pendingConfig_.soundStereo);
-            if (fontRegular) ImGui::PopFont();
-            curY += 36.0f;
-
-            const float halfColW = (contentW - 40.0f) * 0.5f;
-
-            // Frequency & Bit Depth side by side
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontBold) ImGui::PushFont(fontBold);
-            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_sound_freq").c_str());
-            if (fontBold) ImGui::PopFont();
-
-            ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-            if (fontBold) ImGui::PushFont(fontBold);
-            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_sound_bit").c_str());
-            if (fontBold) ImGui::PopFont();
-            curY += 22.0f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            ImGui::SetNextItemWidth(halfColW);
-            const char* freqLabels[2] = { "44,100 Hz (High)", "22,050 Hz (Low)" };
-            int freqIdx = (pendingConfig_.soundFrequency == 22050) ? 1 : 0;
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            if (ImGui::BeginCombo("##freq_combo", freqLabels[freqIdx]))
-            {
-                if (ImGui::Selectable(freqLabels[0], freqIdx == 0)) pendingConfig_.soundFrequency = 44100;
-                if (ImGui::Selectable(freqLabels[1], freqIdx == 1)) pendingConfig_.soundFrequency = 22050;
-                ImGui::EndCombo();
-            }
-
-            ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-            ImGui::SetNextItemWidth(halfColW);
-            const char* bitLabels[2] = { "16-Bit (High Quality)", "8-Bit (Standard)" };
-            int bitIdx = (pendingConfig_.soundBit == 8) ? 1 : 0;
-            if (ImGui::BeginCombo("##bit_combo", bitLabels[bitIdx]))
-            {
-                if (ImGui::Selectable(bitLabels[0], bitIdx == 0)) pendingConfig_.soundBit = 16;
-                if (ImGui::Selectable(bitLabels[1], bitIdx == 1)) pendingConfig_.soundBit = 8;
-                ImGui::EndCombo();
-            }
-            if (fontRegular) ImGui::PopFont();
-            curY += 38.0f;
-
-
-        }
-        // ── Tab 2: Graphics & Capture ──
-        else if (activeTab_ == 2)
-        {
-            float curY = contentY + 16.0f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            ImGui::Checkbox(lang::GetString("settings_3d_effect").c_str(), &pendingConfig_.use3dEffect);
-            curY += 30.0f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            ImGui::Checkbox(lang::GetString("settings_map_effect").c_str(), &pendingConfig_.useMapEffect);
-            if (fontRegular) ImGui::PopFont();
-            curY += 36.0f;
-
-            const float halfColW = (contentW - 40.0f) * 0.5f;
-
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontBold) ImGui::PushFont(fontBold);
-            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_capture_format").c_str());
-            if (fontBold) ImGui::PopFont();
-
-            ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-            if (fontBold) ImGui::PushFont(fontBold);
-            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_capture_quality").c_str());
-            if (fontBold) ImGui::PopFont();
-            curY += 22.0f;
-
-            // Format Combo
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            ImGui::SetNextItemWidth(halfColW);
-            const char* fmtLabels[2] = { "JPG", "BMP" };
-            int fmtIdx = (_stricmp(pendingConfig_.captureFormat.c_str(), "BMP") == 0) ? 1 : 0;
-            if (fontRegular) ImGui::PushFont(fontRegular);
-            if (ImGui::BeginCombo("##fmt_combo", fmtLabels[fmtIdx]))
-            {
-                if (ImGui::Selectable(fmtLabels[0], fmtIdx == 0)) pendingConfig_.captureFormat = "JPG";
-                if (ImGui::Selectable(fmtLabels[1], fmtIdx == 1)) pendingConfig_.captureFormat = "BMP";
-                ImGui::EndCombo();
-            }
-
-            // Quality Combo
-            ImGui::SetCursorPos(ImVec2(contentX + 24.0f + halfColW, curY));
-            ImGui::SetNextItemWidth(halfColW);
-            const char* qualLabels[4] = { "Low", "Middle", "High", "Very High" };
-            int qualIdx = 3;
-            for (int q = 0; q < 4; ++q)
-            {
-                if (_stricmp(pendingConfig_.captureQuality.c_str(), qualLabels[q]) == 0)
-                {
-                    qualIdx = q;
-                    break;
-                }
-            }
-            if (ImGui::BeginCombo("##qual_combo", qualLabels[qualIdx]))
-            {
-                for (int q = 0; q < 4; ++q)
-                {
-                    if (ImGui::Selectable(qualLabels[q], qualIdx == q))
-                        pendingConfig_.captureQuality = qualLabels[q];
-                }
-                ImGui::EndCombo();
-            }
-            if (fontRegular) ImGui::PopFont();
-        }
-        else if (activeTab_ == 3)
-        {
-            // ── Language Tab ──
-            float curY = contentY + 24.0f;
-            ImGui::SetCursorPos(ImVec2(contentX + 16.0f, curY));
-            if (fontBold) ImGui::PushFont(fontBold);
-            ImGui::TextColored(ImVec4(0.12f, 0.18f, 0.28f, 1.0f), "%s", lang::GetString("settings_lang_label").c_str());
-            if (fontBold) ImGui::PopFont();
-            curY += 34.0f;
-
-            const std::string currentLang = lang::GetCurrentLanguage();
-            const auto availableLangs = lang::GetAvailableLanguages();
-
-            for (size_t i = 0; i < availableLangs.size(); ++i)
-            {
-                const auto& langInfo = availableLangs[i];
-                ImGui::SetCursorPos(ImVec2(contentX + 24.0f, curY));
-                if (fontRegular) ImGui::PushFont(fontRegular);
-
-                const bool isSelected = (currentLang == langInfo.code);
-                std::string radioLabel = langInfo.displayName + "  (" + langInfo.code + ")  -  Flag: [" + langInfo.region + "]";
-
-                if (ImGui::RadioButton(radioLabel.c_str(), isSelected))
-                {
-                    if (!isSelected)
-                    {
-                        lang::SetLanguage(langInfo.code);
-                        if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
-                        {
-                            std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                            LauncherState::fileString = lang::GetString("launcher_worker_complete");
-                        }
-                    }
-                }
-                if (fontRegular) ImGui::PopFont();
-                curY += 32.0f;
-            }
-        }
-
-        ImGui::PopStyleColor(14);
-        ImGui::PopStyleVar(5);
-
-        // 6. Modal Footer Action Bar
-        const float footerY = modalH - 44.0f;
-
-        // Button: DEFAULTS
-        ImGui::SetCursorPos(ImVec2(18.0f, footerY));
-        if (fontSmall) ImGui::PushFont(fontSmall);
-        if (SetupButton(
-                "##btn_settings_defaults",
-                lang::GetString("settings_defaults").c_str(),
-                ImVec2(90.0f, 32.0f),
-                IM_COL32(148, 163, 184, 255)))
-        {
+        if (defaults)
             ResetToDefaults();
-        }
-        if (fontSmall) ImGui::PopFont();
-
-        // Button: CANCEL
-        ImGui::SetCursorPos(ImVec2(modalW - 206.0f, footerY));
-        if (fontSmall) ImGui::PushFont(fontSmall);
-        if (SetupButton(
-                "##btn_settings_cancel",
-                lang::GetString("settings_cancel").c_str(),
-                ImVec2(88.0f, 32.0f),
-                IM_COL32(148, 163, 184, 255),
-                false,
-                false,
-                true))
-        {
+        if (cancel)
             Close();
-        }
-        if (fontSmall) ImGui::PopFont();
-
-        // Button: SAVE (Royal Blue CTA)
-        ImGui::SetCursorPos(ImVec2(modalW - 108.0f, footerY));
-        if (fontBold) ImGui::PushFont(fontBold);
-        if (SetupButton(
-                "##btn_settings_save",
-                lang::GetString("settings_save").c_str(),
-                ImVec2(90.0f, 32.0f),
-                IM_COL32(37, 99, 235, 255),
-                true,
-                true,
-                false))
-        {
+        else if (save)
             SaveAndClose();
-        }
-        if (fontBold) ImGui::PopFont();
-
-        ImGui::End();
     }
-
-    ImGui::PopStyleVar(2);
+    ImGui::End();
 }
