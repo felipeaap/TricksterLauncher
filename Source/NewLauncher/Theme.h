@@ -14,6 +14,7 @@ namespace theme
     constexpr ImU32 Chrome          = IM_COL32(241, 245, 250, 255); // #F1F5FA window buttons
     constexpr ImU32 BannerFill      = IM_COL32(207, 224, 245, 255); // #CFE0F5 banner placeholder
     constexpr ImU32 Shadow          = IM_COL32(30, 70, 120, 18);
+    constexpr ImU32 Scrim           = IM_COL32(15, 27, 51, 92);     // dims the launcher behind a modal
 
     // Lines
     constexpr ImU32 Border          = IM_COL32(220, 230, 242, 255); // #DCE6F2
