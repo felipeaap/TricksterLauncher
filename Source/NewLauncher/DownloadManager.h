@@ -51,6 +51,10 @@ public:
 
     static void CleanTemporaryFiles(const std::string& localPath);
 
+    /// "?h=<first 16 hex chars of the hash>" so each published version of a file has
+    /// its own CDN cache key; empty when there is no usable hash.
+    static std::string CacheBustingQuery(const std::string& expectedHash);
+
 private:
     std::string CombinePath(const std::string& path) const;
 
