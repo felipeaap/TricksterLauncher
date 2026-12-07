@@ -1094,6 +1094,25 @@ static std::string EncodeUriPath(const std::string& path)
     return encoded;
 }
 
+std::string DownloadManager::CacheBustingQuery(const std::string& expectedHash)
+{
+    // Files are replaced in place at the same URL when the game is patched, and the
+    // CDN (Cloudflare) may keep the old bytes at the edge. The expected hash in the
+    // query makes every published version its own cache key; origins ignore it.
+    constexpr size_t kChars = 16;
+    if (expectedHash.size() < kChars)
+        return {};
+    std::string query = "?h=";
+    for (size_t i = 0; i < kChars; ++i)
+    {
+        const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(expectedHash[i])));
+        if (!std::isxdigit(static_cast<unsigned char>(c)))
+            return {};
+        query += c;
+    }
+    return query;
+}
+
 std::string DownloadManager::CombinePath(const std::string& path) const
 {
     std::string combined;
@@ -1179,7 +1198,7 @@ bool DownloadManager::Download(const std::string& remotePath,
     const std::filesystem::path destination(localPath);
     const auto partPath = MakePartPath(destination);
     const auto metadataPath = MakeMetadataPath(destination);
-    const std::string fullRemotePath = CombinePath(remotePath);
+    const std::string fullRemotePath = CombinePath(remotePath) + CacheBustingQuery(expectedHash);
 
     RemoteInfo info;
     if (knownSize >= 0)

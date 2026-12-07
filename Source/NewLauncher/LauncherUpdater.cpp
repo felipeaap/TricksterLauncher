@@ -72,7 +72,8 @@ bool LauncherUpdater::Update(const std::filesystem::path& launcherPath,
     std::filesystem::remove(stagedPath.string() + ".part.meta", error);
 
     EndpointManager endpoints(hosts_, useSsl_, options_);
-    if (!endpoints.Download(remotePath, stagedPath.string()))
+    // The hash also busts the CDN cache: Splash.exe keeps its URL across releases.
+    if (!endpoints.Download(remotePath, stagedPath.string(), {}, {}, remoteHash))
         return false;
 
     const std::string downloadedHash = integrity::createHashFromFile(stagedPath.string(), remoteHash);

@@ -88,9 +88,13 @@ struct FakeCdn
 };
 
 // Bumps mtime so a cached hash cannot hide a change made within the same tick.
+// Each call moves further ahead: two rewrites within one clock tick (~15 ms, common
+// on fast CI machines) would otherwise end with the same mtime and look unchanged.
 void TouchLater(const fs::path& p)
 {
-    fs::last_write_time(p, fs::last_write_time(p) + std::chrono::seconds(5));
+    static int step = 0;
+    step += 5;
+    fs::last_write_time(p, fs::last_write_time(p) + std::chrono::seconds(step));
 }
 }
 

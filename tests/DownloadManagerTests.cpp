@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,8 +25,15 @@ void RunDownloadManagerTests()
     for (size_t i = 0; i < testData.size(); i += 1024)
         testData[i] = static_cast<char>('A' + (i / 1024) % 26);
 
-    svr.Get("/testfile.bin", [&](const httplib::Request&, httplib::Response& res)
+    // Every request for testfile.bin records its cache-busting "h" query value.
+    std::mutex seenMutex;
+    std::vector<std::string> seenHashParams;
+    svr.Get("/testfile.bin", [&](const httplib::Request& req, httplib::Response& res)
     {
+        {
+            std::lock_guard<std::mutex> lock(seenMutex);
+            seenHashParams.push_back(req.has_param("h") ? req.get_param_value("h") : std::string("<none>"));
+        }
         res.set_header("Accept-Ranges", "bytes");
         res.set_content_provider(
             testData.size(),
@@ -179,8 +187,13 @@ void RunDownloadManagerTests()
         const std::string realSha256 = integrity::createSHA256FromFile(localOut.string());
         assert(!realSha256.empty());
 
-        // 5a. Matching SHA-256 succeeds
+        // 5a. Matching SHA-256 succeeds, and every request (probe + each segment)
+        //     carries the cache-busting "?h=" with the first 16 hex chars of the hash.
         std::filesystem::remove(localOut, ec);
+        {
+            std::lock_guard<std::mutex> lock(seenMutex);
+            seenHashParams.clear();
+        }
         bool okRealHash = dm.Download(
             "testfile.bin",
             localOut.string(),
@@ -191,6 +204,19 @@ void RunDownloadManagerTests()
         );
         assert(okRealHash);
         assert(std::filesystem::exists(localOut));
+        {
+            std::lock_guard<std::mutex> lock(seenMutex);
+            assert(seenHashParams.size() >= 2); // segmented: several range requests
+            for (const auto& h : seenHashParams)
+                assert(h == realSha256.substr(0, 16));
+        }
+
+        // 5a'. The query itself: lowercase hex, 16 chars; nothing for short or non-hex hashes.
+        assert(DownloadManager::CacheBustingQuery("ABCDEF0123456789FFFF") == "?h=abcdef0123456789");
+        assert(DownloadManager::CacheBustingQuery("abc").empty());
+        assert(DownloadManager::CacheBustingQuery("").empty());
+        assert(DownloadManager::CacheBustingQuery("zzzzzzzzzzzzzzzzzzzz").empty());
+        assert(DownloadManager::CacheBustingQuery("0123456789abcdef&x=1").size() == 19);
 
         // 5b. Mismatched 64-character SHA-256 fails and cleans up
         std::filesystem::remove(localOut, ec);
