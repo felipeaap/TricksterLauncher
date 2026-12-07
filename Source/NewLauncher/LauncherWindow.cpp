@@ -1,6 +1,7 @@
 #include "LauncherWindow.h"
 
 #include "imgui_impl_win32.h"
+#include "UiScale.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -33,15 +34,23 @@ bool LauncherWindow::Create(const wchar_t* title) noexcept
         classRegistered_ = true;
     }
 
+    // Physical size = logical 960x600 * display scale, centred on the work area.
+    const int width = ui::Px(kDefaultWidth);
+    const int height = ui::Px(kDefaultHeight);
+    RECT work{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int x = work.left + (std::max)(0, static_cast<int>((work.right - work.left - width) / 2));
+    const int y = work.top + (std::max)(0, static_cast<int>((work.bottom - work.top - height) / 2));
+
     window_ = CreateWindowExW(
         0,
         kWindowClassName,
         title,
         WS_POPUP,
-        100,
-        100,
-        kDefaultWidth,
-        kDefaultHeight,
+        x,
+        y,
+        width,
+        height,
         nullptr,
         nullptr,
         instance_,
@@ -58,7 +67,7 @@ bool LauncherWindow::Create(const wchar_t* title) noexcept
     }
 
     // Apply smooth rounded window corners
-    HRGN windowRgn = CreateRoundRectRgn(0, 0, kDefaultWidth + 1, kDefaultHeight + 1, 16, 16);
+    HRGN windowRgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, ui::Px(16), ui::Px(16));
     if (windowRgn)
     {
         SetWindowRgn(window_, windowRgn, TRUE);
@@ -177,8 +186,8 @@ LRESULT LauncherWindow::HandleMessage(HWND window, UINT message, WPARAM widePara
             rect.left += points.x - dragOrigin_.x;
             rect.top += points.y - dragOrigin_.y;
 
-            if (dragOrigin_.x >= 0 && dragOrigin_.x <= (kDefaultWidth - 300) &&
-                dragOrigin_.y >= 0 && dragOrigin_.y <= 52)
+            if (dragOrigin_.x >= 0 && dragOrigin_.x <= ui::Px(kDefaultWidth - 300) &&
+                dragOrigin_.y >= 0 && dragOrigin_.y <= ui::Px(52))
             {
                 SetWindowPos(
                     window,

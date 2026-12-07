@@ -62,6 +62,27 @@ std::string NormalizePathLower(const std::string& path)
     return norm;
 }
 
+bool ReadLauncherEntry(const nlohmann::json& document, LauncherEntry& out)
+{
+    out = {};
+    const auto launcher = document.find("launcher");
+    if (launcher == document.end() || !launcher->is_object())
+        return false;
+
+    std::string safePath;
+    if (!ManifestManager::IsSafeRelativePath(launcher->value("path", ""), &safePath))
+        return false;
+
+    LauncherEntry entry;
+    entry.Path = std::move(safePath);
+    entry.Hash = launcher->value("hash", "");
+    entry.Size = launcher->value("size", 0LL);
+    if (entry.Hash.empty())
+        return false;
+    out = std::move(entry);
+    return true;
+}
+
 void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& files)
 {
     if (!array.is_array())
@@ -154,10 +175,13 @@ int ManifestManager::Load(FileList& files, bool isFullCheck, int& localVersion)
     return Parse(consolidated, files, isFullCheck, localVersion);
 }
 
-int ManifestManager::Parse(const std::string& consolidated, FileList& files, bool isFullCheck, int& localVersion)
+int ManifestManager::Parse(const std::string& consolidated, FileList& files, bool isFullCheck, int& localVersion,
+                           LauncherEntry* launcher)
 {
     localVersion = isFullCheck ? 1 : localVersion;
     files.clear();
+    if (launcher)
+        *launcher = {};
 
     if (consolidated.empty())
         return localVersion;
@@ -172,6 +196,8 @@ int ManifestManager::Parse(const std::string& consolidated, FileList& files, boo
             // Always load the full file list: integrity is checked against the
             // latest manifest on every start, even when version.dat is current.
             LoadFilesFromArray(document.value("files", nlohmann::json::array()), files);
+            if (launcher)
+                ReadLauncherEntry(document, *launcher);
             return manifestVersion;
         }
         else
@@ -199,18 +225,7 @@ bool ManifestManager::ParseLauncherEntry(const std::string& consolidated, Launch
         if (!ValidateConsolidatedManifest(document))
             return false;
 
-        const auto launcher = document.find("launcher");
-        if (launcher == document.end() || !launcher->is_object())
-            return false;
-
-        std::string safePath;
-        if (!IsSafeRelativePath(launcher->value("path", ""), &safePath))
-            return false;
-
-        out.Path = std::move(safePath);
-        out.Hash = launcher->value("hash", "");
-        out.Size = launcher->value("size", 0LL);
-        return !out.Hash.empty();
+        return ReadLauncherEntry(document, out);
     }
     catch (const nlohmann::json::exception&)
     {

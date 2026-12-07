@@ -9,7 +9,8 @@ enum class ServerStatus
 {
     Unknown = 0,
     Online = 1,
-    Maintenance = 2
+    Maintenance = 2,
+    Offline = 3
 };
 
 /// Saved account as shown in the UI (never carries the password).
@@ -48,6 +49,8 @@ struct LauncherViewState
     bool progressIndeterminate = false;
     int retryCountdown = 0;       ///< Seconds until automatic retry after a network error (0 = none).
     int runningClients = 0;       ///< Game clients started by this launcher still running.
+    int verifiedVersion = 0;      ///< Manifest version the client was last verified against (0 = not verified).
+    int verifiedFiles = 0;
 
     std::vector<SavedAccountInfo> accounts;
     int accountsRevision = 0;     ///< Bumps whenever the account list changes.
@@ -97,6 +100,8 @@ namespace LauncherState
     extern std::atomic<bool> progressIndeterminate;
     extern std::atomic<int> retryCountdown;
     extern std::atomic<int> runningClients;
+    extern std::atomic<int> verifiedVersion;
+    extern std::atomic<int> verifiedFiles;
 
     extern std::mutex accountsMutex;
     extern std::vector<SavedAccountInfo> accounts;

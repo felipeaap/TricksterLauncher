@@ -131,6 +131,7 @@
     <ClCompile Include="ManifestManagerTests.cpp" />
     <ClCompile Include="UpdateInstallerTests.cpp" />
     <ClCompile Include="AccountStoreTests.cpp" />
+    <ClCompile Include="PreflightTests.cpp" />
     <ClCompile Include="..\Source\NewLauncher\DownloadTelemetry.cpp" />
     <ClCompile Include="..\Source\NewLauncher\EndpointManager.cpp" />
     <ClCompile Include="..\Source\NewLauncher\ManifestManager.cpp" />
@@ -147,6 +148,7 @@
     <ClCompile Include="..\Source\NewLauncher\AuthClient.cpp" />
     <ClCompile Include="..\Source\NewLauncher\Integrity.cpp" />
     <ClCompile Include="..\Source\NewLauncher\FileVerifier.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\Preflight.cpp" />
     <ClCompile Include="..\Source\NewLauncher\GameLauncher.cpp" />
     <ClCompile Include="..\Source\NewLauncher\UpdateInstaller.cpp" />
   </ItemGroup>

@@ -56,6 +56,7 @@
   "status_online": "Server Online",
   "status_maintenance": "Maintenance",
   "status_unknown": "Unknown",
+  "status_offline": "No connection",
   "launcher_folder_not_writable": "The game folder is read-only, so updates cannot be installed.\nMove the game to a folder you own (for example C:\\Games\\Trickster) instead of Program Files.",
   "launcher_download_paused": "Download paused",
   "launcher_download_cancelled": "Download cancelled. Click CHECK FILES to resume.",
@@ -89,5 +90,10 @@
   "launcher_clients_open_badge": "{n} open",
   "launcher_authenticating": "Authenticating account...",
   "launcher_account_will_ask_password": "Your password will be asked before playing",
-  "launcher_play_locked_hint": "Wait for the update to finish to play"
+  "launcher_play_locked_hint": "Wait for the update to finish to play",
+  "launcher_preflight_checking": "Confirming the latest version...",
+  "launcher_preflight_update": "A new update was published. Updating before you play...",
+  "launcher_preflight_repair": "Some game files are missing or were changed. Repairing before you play...",
+  "launcher_preflight_offline": "Couldn't confirm the latest version. Check your connection and try again.",
+  "launcher_verified_badge": "Client verified · v{version} · {files} files"
 }

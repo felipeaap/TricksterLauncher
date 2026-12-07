@@ -86,6 +86,11 @@ namespace
         {"launcher_authenticating",    "Authenticating account..."},
         {"launcher_account_will_ask_password", "Your password will be asked before playing"},
         {"launcher_play_locked_hint",  "Wait for the update to finish to play"},
+        {"launcher_preflight_checking", "Confirming the latest version..."},
+        {"launcher_preflight_update", "A new update was published. Updating before you play..."},
+        {"launcher_preflight_repair", "Some game files are missing or were changed. Repairing before you play..."},
+        {"launcher_preflight_offline", "Couldn't confirm the latest version. Check your connection and try again."},
+        {"launcher_verified_badge", "Client verified · v{version} · {files} files"},
         {"launcher_save_password",     "Save password"},
         {"launcher_save_password_hint", "Encrypted with your Windows account (DPAPI). Only you, on this PC, can use it."},
         {"launcher_quick_login_tag",   "1-click"},
@@ -125,6 +130,7 @@ namespace
         {"status_online",                "Server Online"},
         {"status_maintenance",           "Maintenance"},
         {"status_unknown",               "Unknown"},
+        {"status_offline",               "No connection"},
     };
 
     const Dictionary kPortugueseLanguages =
@@ -179,6 +185,11 @@ namespace
         {"launcher_authenticating",    "Autenticando conta..."},
         {"launcher_account_will_ask_password", "A senha será pedida antes de jogar"},
         {"launcher_play_locked_hint",  "Aguarde a atualização terminar para jogar"},
+        {"launcher_preflight_checking", "Confirmando a versão mais recente..."},
+        {"launcher_preflight_update", "Saiu uma atualização nova. Atualizando antes de jogar..."},
+        {"launcher_preflight_repair", "Há arquivos do jogo faltando ou alterados. Reparando antes de jogar..."},
+        {"launcher_preflight_offline", "Não foi possível confirmar a versão mais recente. Verifique sua conexão e tente de novo."},
+        {"launcher_verified_badge", "Cliente verificado · v{version} · {files} arquivos"},
         {"launcher_save_password",     "Salvar senha"},
         {"launcher_save_password_hint", "Criptografada com sua conta do Windows (DPAPI). Só você, neste PC, consegue usá-la."},
         {"launcher_quick_login_tag",   "1 clique"},
@@ -218,6 +229,7 @@ namespace
         {"status_online",                "Servidor Online"},
         {"status_maintenance",           "Manutenção"},
         {"status_unknown",               "Verificando..."},
+        {"status_offline",               "Sem conexão"},
     };
 
     const Dictionary kThaiLanguages =
@@ -272,6 +284,11 @@ namespace
         {"launcher_authenticating",    "กำลังตรวจสอบบัญชี..."},
         {"launcher_account_will_ask_password", "จะถามรหัสผ่านก่อนเข้าเล่น"},
         {"launcher_play_locked_hint",  "รอให้อัปเดตเสร็จก่อนจึงจะเล่นได้"},
+        {"launcher_preflight_checking", "กำลังยืนยันเวอร์ชันล่าสุด..."},
+        {"launcher_preflight_update", "มีอัปเดตใหม่ กำลังอัปเดตก่อนเข้าเล่น..."},
+        {"launcher_preflight_repair", "ไฟล์เกมบางไฟล์หายไปหรือถูกแก้ไข กำลังซ่อมแซมก่อนเข้าเล่น..."},
+        {"launcher_preflight_offline", "ไม่สามารถยืนยันเวอร์ชันล่าสุดได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง"},
+        {"launcher_verified_badge", "ตรวจสอบไคลเอนต์แล้ว · v{version} · {files} ไฟล์"},
         {"launcher_save_password",     "บันทึกรหัสผ่าน"},
         {"launcher_save_password_hint", "เข้ารหัสด้วยบัญชี Windows ของคุณ (DPAPI) ใช้ได้เฉพาะคุณบนเครื่องนี้เท่านั้น"},
         {"launcher_quick_login_tag",   "1 คลิก"},
@@ -311,6 +328,7 @@ namespace
         {"status_online",                "เซิร์ฟเวอร์เปิด"},
         {"status_maintenance",           "ปิดปรับปรุง"},
         {"status_unknown",               "กำลังตรวจสอบ"},
+        {"status_offline",               "ไม่มีการเชื่อมต่อ"},
     };
 
     std::vector<std::filesystem::path> GetCandidateDirectories(const std::wstring& exeDir)

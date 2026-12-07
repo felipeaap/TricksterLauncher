@@ -1,5 +1,9 @@
 #include "DownloadManager.h"
 
+#include <memory>
+
+#include <map>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -92,6 +96,31 @@ struct SegmentState
     bool complete = false;
 };
 
+// One keep-alive connection per worker thread and host. A game client has
+// thousands of small files; without reuse each one pays a TCP + TLS handshake and
+// an extra CDN round trip, which dominates the total download time.
+template <typename Client>
+std::map<std::string, std::unique_ptr<Client>>& ClientPool()
+{
+    thread_local std::map<std::string, std::unique_ptr<Client>> pool;
+    return pool;
+}
+
+template <typename Client>
+Client& PooledClient(const std::string& host, int port)
+{
+    auto& slot = ClientPool<Client>()[host + ":" + std::to_string(port)];
+    if (!slot)
+        slot = std::make_unique<Client>(host, port);
+    return *slot;
+}
+
+template <typename Client>
+void DropPooledClient(const std::string& host, int port)
+{
+    ClientPool<Client>().erase(host + ":" + std::to_string(port));
+}
+
 template <typename Client>
 void ConfigureClient(Client& client, int timeoutSeconds, int readTimeoutSeconds = 0)
 {
@@ -154,6 +183,48 @@ bool FetchImpl(Client& client, const std::string& path, std::string& outBody, in
 
     outBody = response->body;
     return true;
+}
+
+template <typename Client>
+DownloadManager::FetchStatus FetchIfChangedImpl(Client& client, const std::string& path,
+                                               DownloadManager::Validators& validators,
+                                               std::string& outBody, int timeoutSeconds)
+{
+    ConfigureClient(client, timeoutSeconds);
+
+    httplib::Headers headers;
+    const bool conditional = !validators.Empty();
+    if (!validators.etag.empty())
+        headers.emplace("If-None-Match", validators.etag);
+    if (!validators.lastModified.empty())
+        headers.emplace("If-Modified-Since", validators.lastModified);
+    // httplib treats every 3xx as a redirect, 304 included, and fails it for lack
+    // of a Location: handle redirects ourselves on conditional requests.
+    if (conditional)
+        client.set_follow_location(false);
+
+    const auto response = client.Get(path.c_str(), headers);
+    outBody.clear();
+    if (!response)
+        return DownloadManager::FetchStatus::Failed;
+    if (response->status == 304 && conditional)
+        return DownloadManager::FetchStatus::NotModified;
+    if (conditional && response->status > 300 && response->status < 400)
+    {
+        // A real redirect: fetch it plainly (redirects followed), fresh validators.
+        DownloadManager::Validators fresh;
+        const auto status = FetchIfChangedImpl(client, path, fresh, outBody, timeoutSeconds);
+        if (status == DownloadManager::FetchStatus::Fetched)
+            validators = fresh;
+        return status;
+    }
+    if (response->status != 200)
+        return DownloadManager::FetchStatus::Failed;
+
+    outBody = response->body;
+    validators.etag = response->get_header_value("ETag");
+    validators.lastModified = response->get_header_value("Last-Modified");
+    return DownloadManager::FetchStatus::Fetched;
 }
 
 template <typename Client>
@@ -1067,6 +1138,24 @@ bool DownloadManager::Fetch(const std::string& path, std::string& outBody) const
     return FetchImpl(client, fullPath, outBody, timeout);
 }
 
+DownloadManager::FetchStatus DownloadManager::FetchIfChanged(const std::string& path, Validators& validators,
+                                                             std::string& outBody) const
+{
+    const std::string fullPath = CombinePath(path);
+    const int timeout = (options_.connectionTimeoutSeconds > 0 && options_.connectionTimeoutSeconds < 4)
+        ? options_.connectionTimeoutSeconds
+        : 4;
+
+    if (useSsl_)
+    {
+        httplib::SSLClient client(cleanHost_, port_);
+        return FetchIfChangedImpl(client, fullPath, validators, outBody, timeout);
+    }
+
+    httplib::Client client(cleanHost_, port_);
+    return FetchIfChangedImpl(client, fullPath, validators, outBody, timeout);
+}
+
 std::string DownloadManager::Get(const std::string& path) const
 {
     std::string body;
@@ -1182,17 +1271,21 @@ bool DownloadManager::Download(const std::string& remotePath,
         const long long targetSize = (info.size > 0) ? info.size : 0;
         if (useSsl_)
         {
-            httplib::SSLClient client(cleanHost_, port_);
+            auto& client = PooledClient<httplib::SSLClient>(cleanHost_, port_);
             success = DownloadSingleWithResume(client, fullRemotePath, partPath,
                                                targetSize, progress, speed, options_,
                                                cancelCheck);
+            if (!success)
+                DropPooledClient<httplib::SSLClient>(cleanHost_, port_);
         }
         else
         {
-            httplib::Client client(cleanHost_, port_);
+            auto& client = PooledClient<httplib::Client>(cleanHost_, port_);
             success = DownloadSingleWithResume(client, fullRemotePath, partPath,
                                                targetSize, progress, speed, options_,
                                                cancelCheck);
+            if (!success)
+                DropPooledClient<httplib::Client>(cleanHost_, port_);
         }
     }
 

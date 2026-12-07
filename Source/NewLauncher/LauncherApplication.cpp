@@ -18,6 +18,8 @@
 #include "imgui.h"
 #include "imgui_impl_dx9.h"
 #include "imgui_impl_win32.h"
+#include "imgui_internal.h"
+#include "UiScale.h"
 
 namespace
 {
@@ -33,6 +35,51 @@ std::wstring Utf8ToWide(const std::string& text)
 }
 }
  
+namespace
+{
+// The UI works in logical 960x600 units. Win32 reports the window size and mouse in
+// physical pixels: convert them to logical before ImGui::NewFrame...
+void ScaleInputToLogical() noexcept
+{
+    const float s = ui::Scale();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(io.DisplaySize.x / s, io.DisplaySize.y / s);
+    if (s == 1.0f)
+        return;
+    // With input trickling on (needed so a fast click's down+up spread over two frames
+    // and are not lost), events can stay queued across frames: scale each one only once.
+    static unsigned int lastScaledEventId = 0;
+    for (ImGuiInputEvent& e : GImGui->InputEventsQueue)
+    {
+        if (e.EventId <= lastScaledEventId)
+            continue;
+        lastScaledEventId = e.EventId;
+        if (e.Type == ImGuiInputEventType_MousePos && e.MousePos.PosX != -FLT_MAX)
+        {
+            e.MousePos.PosX /= s;
+            e.MousePos.PosY /= s;
+        }
+    }
+}
+
+// ...and scale the finished geometry back to physical pixels for the back buffer.
+void ScaleDrawDataToPhysical(ImDrawData* drawData) noexcept
+{
+    const float s = ui::Scale();
+    if (!drawData || s == 1.0f)
+        return;
+    for (ImDrawList* list : drawData->CmdLists)
+        for (ImDrawVert& v : list->VtxBuffer)
+        {
+            v.pos.x *= s;
+            v.pos.y *= s;
+        }
+    drawData->ScaleClipRects(ImVec2(s, s));
+    drawData->DisplayPos = ImVec2(drawData->DisplayPos.x * s, drawData->DisplayPos.y * s);
+    drawData->DisplaySize = ImVec2(drawData->DisplaySize.x * s, drawData->DisplaySize.y * s);
+}
+}
+
 bool LauncherApplication::IsFolderWritable(const wchar_t* folderPath)
 {
     if (!folderPath || !*folderPath)
@@ -134,6 +181,12 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
         }
     });
 
+    // ── Display scale (125%/150%/... monitors) ───────────────────────────────
+    ui::ScaleRef() = config::UiScaleOverride >= 1.0f && config::UiScaleOverride <= 3.0f
+        ? config::UiScaleOverride
+        : ui::ComputeScale(LauncherWindow::kDefaultWidth, LauncherWindow::kDefaultHeight);
+    Logger::Log("UI scale " + std::to_string(ui::Scale()));
+
     // ── Create window ────────────────────────────────────────────────────────
     if (!launcherWindow.Create(config::WindowTitle.c_str()))
     {
@@ -208,6 +261,7 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
 
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        ScaleInputToLogical();
         ImGui::NewFrame();
 
         const LauncherViewState state = LauncherState::GetSnapshot();
@@ -218,6 +272,7 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
 
         if (renderer.BeginFrame())
         {
+            ScaleDrawDataToPhysical(ImGui::GetDrawData());
             ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
             renderer.EndFrame();
         }

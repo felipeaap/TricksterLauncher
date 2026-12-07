@@ -56,6 +56,7 @@
   "status_online": "Servidor Online",
   "status_maintenance": "Manutenção",
   "status_unknown": "Verificando...",
+  "status_offline": "Sem conexão",
   "launcher_folder_not_writable": "A pasta do jogo é somente leitura, então as atualizações não podem ser instaladas.\nMova o jogo para uma pasta sua (por exemplo C:\\Jogos\\Trickster) em vez de Arquivos de Programas.",
   "launcher_download_paused": "Download pausado",
   "launcher_download_cancelled": "Download cancelado. Clique em VERIFICAR ARQUIVOS para retomar.",
@@ -89,5 +90,10 @@
   "launcher_clients_open_badge": "{n} aberto(s)",
   "launcher_authenticating": "Autenticando conta...",
   "launcher_account_will_ask_password": "A senha será pedida antes de jogar",
-  "launcher_play_locked_hint": "Aguarde a atualização terminar para jogar"
+  "launcher_play_locked_hint": "Aguarde a atualização terminar para jogar",
+  "launcher_preflight_checking": "Confirmando a versão mais recente...",
+  "launcher_preflight_update": "Saiu uma atualização nova. Atualizando antes de jogar...",
+  "launcher_preflight_repair": "Há arquivos do jogo faltando ou alterados. Reparando antes de jogar...",
+  "launcher_preflight_offline": "Não foi possível confirmar a versão mais recente. Verifique sua conexão e tente de novo.",
+  "launcher_verified_badge": "Cliente verificado · v{version} · {files} arquivos"
 }
