@@ -1,4 +1,5 @@
 #include <iostream>
+#include <string>
 #include <crtdbg.h>
 #include <stdlib.h>
 
@@ -14,9 +15,14 @@ void RunGameLauncherTests();
 void RunManifestManagerTests();
 void RunUpdateInstallerTests();
 void RunAccountStoreTests();
+void RunPreflightTests();
+int RunPreflightBench(const std::wstring& clientDir, int runs);
 
-int main()
+int wmain(int argc, wchar_t** argv)
 {
+    if (argc >= 3 && std::wstring(argv[1]) == L"--preflight-bench")
+        return RunPreflightBench(argv[2], argc >= 4 ? _wtoi(argv[3]) : 5);
+
     _set_error_mode(_OUT_TO_STDERR);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
@@ -41,9 +47,10 @@ int main()
         RunManifestManagerTests();
         RunUpdateInstallerTests();
         RunAccountStoreTests();
+        RunPreflightTests();
 
         std::cout << "========================================" << std::endl;
-        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (12/12 suites)" << std::endl;
+        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (13/13 suites)" << std::endl;
         std::cout << "========================================" << std::endl;
         return 0;
     }

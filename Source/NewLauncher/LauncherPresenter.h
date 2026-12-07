@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include "AccountStore.h"
+#include "EndpointManager.h"
 #include "LauncherState.h"
 #include "LauncherView.h"
 #include "UpdateTypes.h"
@@ -63,7 +64,7 @@ private:
     std::filesystem::path GetGamePath() const;
 
     /// Result of the check that runs right before every launch.
-    enum class Preflight { UpToDate, NeedsUpdate, Maintenance, Unreachable };
+    enum class Preflight { UpToDate, NeedsUpdate, NeedsRepair, Maintenance, Unreachable };
     /// Fetches the newest signed manifest and confirms the local client (files and
     /// launcher) matches it. Cheap: size + cached hash, rehashing only changed files.
     Preflight CheckLatestBeforeLaunch();
@@ -78,6 +79,9 @@ private:
     std::atomic<bool> pauseRequested_{ false };
     std::atomic<bool> downloadCancelled_{ false };
     std::mutex pauseMutex_;
+    // Last manifest.json and its HTTP validators: unchanged manifests come back as a 304.
+    mutable std::mutex manifestCacheMutex_;
+    mutable EndpointManager::CachedBody manifestCache_;
     std::condition_variable pauseCv_;
     bool isVerifying_ = false;
     std::atomic<bool> shouldClose_{ false };

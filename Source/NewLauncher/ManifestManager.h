@@ -15,7 +15,10 @@ public:
     explicit ManifestManager(FetchFunction fetch);
 
     int Load(FileList& files, bool isFullCheck, int& localVersion);
-    static int Parse(const std::string& consolidated, FileList& files, bool isFullCheck, int& localVersion);
+    /// launcher (optional) receives the signed "launcher" entry from the same parse;
+    /// it is left empty when the manifest has none.
+    static int Parse(const std::string& consolidated, FileList& files, bool isFullCheck, int& localVersion,
+                     LauncherEntry* launcher = nullptr);
     /// Extracts the "launcher" entry. Returns false when the manifest is
     /// missing, invalid, fails signature validation or has no launcher entry.
     static bool ParseLauncherEntry(const std::string& consolidated, LauncherEntry& out);

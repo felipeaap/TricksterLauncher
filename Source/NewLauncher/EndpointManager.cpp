@@ -33,6 +33,39 @@ bool EndpointManager::Fetch(const std::string& path, std::string& outBody) const
     return false;
 }
 
+bool EndpointManager::FetchCached(const std::string& path, CachedBody& cache, std::string& outBody) const
+{
+    const auto rankedHosts = download_telemetry::GetRankedHosts(hosts_);
+    for (const auto& host : rankedHosts)
+    {
+        if (host.empty())
+            continue;
+
+        // Validators only mean something to the host that issued them.
+        DownloadManager::Validators validators;
+        if (host == cache.host && !cache.body.empty())
+            validators = cache.validators;
+
+        DownloadManager manager(host, useSsl_, options_);
+        switch (manager.FetchIfChanged(path, validators, outBody))
+        {
+        case DownloadManager::FetchStatus::NotModified:
+            outBody = cache.body;
+            return true;
+        case DownloadManager::FetchStatus::Fetched:
+            cache.host = host;
+            cache.validators = validators;
+            cache.body = outBody;
+            return true;
+        case DownloadManager::FetchStatus::Failed:
+            break;
+        }
+    }
+
+    outBody.clear();
+    return false;
+}
+
 std::string EndpointManager::Get(const std::string& path) const
 {
     std::string result;

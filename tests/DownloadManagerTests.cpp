@@ -10,6 +10,7 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "httplib.h"
 #include "../Source/NewLauncher/DownloadManager.h"
+#include "../Source/NewLauncher/EndpointManager.h"
 #include "../Source/NewLauncher/Integrity.h"
 
 void RunDownloadManagerTests()
@@ -53,6 +54,23 @@ void RunDownloadManagerTests()
     };
     svr.Get("/no_range.bin", handleNoRange);
 
+    // manifest.json with validators, like nginx: 304 when the client's copy is current.
+    std::string manifestBody = "{\"version\":1}";
+    std::string manifestEtag = "W/\"v1\"";
+    int manifestBodiesSent = 0;
+    svr.Get("/manifest.json", [&](const httplib::Request& req, httplib::Response& res)
+    {
+        res.set_header("ETag", manifestEtag);
+        res.set_header("Last-Modified", "Sun, 06 Dec 2026 14:30:35 GMT");
+        if (req.get_header_value("If-None-Match") == manifestEtag)
+        {
+            res.status = 304;
+            return;
+        }
+        ++manifestBodiesSent;
+        res.set_content(manifestBody, "application/json");
+    });
+
     const int port = 18088;
     std::thread serverThread([&]()
     {
@@ -76,6 +94,26 @@ void RunDownloadManagerTests()
         // 1. Test Get()
         std::string smallResponse = dm.Get("/test_small.txt");
         assert(smallResponse == "Hello from mock server!");
+
+        // 1b. Conditional manifest fetch: unchanged -> 304 + cached body; changed -> new body.
+        {
+            EndpointManager endpoints({ "127.0.0.1:" + std::to_string(port) }, false);
+            EndpointManager::CachedBody cache;
+            std::string body;
+            assert(endpoints.FetchCached("/manifest.json", cache, body));
+            assert(body == "{\"version\":1}" && manifestBodiesSent == 1 && cache.validators.etag == "W/\"v1\"");
+            body.clear();
+            assert(endpoints.FetchCached("/manifest.json", cache, body));
+            assert(body == "{\"version\":1}" && manifestBodiesSent == 1); // 304: nothing re-downloaded
+            manifestBody = "{\"version\":2}";
+            manifestEtag = "W/\"v2\"";
+            assert(endpoints.FetchCached("/manifest.json", cache, body));
+            assert(body == "{\"version\":2}" && manifestBodiesSent == 2 && cache.body == body);
+            // A 304 to a request without validators is not a body: treated as a failure.
+            DownloadManager plain("127.0.0.1:" + std::to_string(port), false);
+            DownloadManager::Validators none;
+            assert(plain.FetchIfChanged("/manifest.json", none, body) == DownloadManager::FetchStatus::Fetched);
+        }
 
         // 2. Test Download() with multi-connection segments
         const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "TricksterLauncherTest";

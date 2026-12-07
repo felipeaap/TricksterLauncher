@@ -93,6 +93,7 @@
   "launcher_play_locked_hint": "Aguarde a atualização terminar para jogar",
   "launcher_preflight_checking": "Confirmando a versão mais recente...",
   "launcher_preflight_update": "Saiu uma atualização nova. Atualizando antes de jogar...",
+  "launcher_preflight_repair": "Há arquivos do jogo faltando ou alterados. Reparando antes de jogar...",
   "launcher_preflight_offline": "Não foi possível confirmar a versão mais recente. Verifique sua conexão e tente de novo.",
   "launcher_verified_badge": "Cliente verificado · v{version} · {files} arquivos"
 }

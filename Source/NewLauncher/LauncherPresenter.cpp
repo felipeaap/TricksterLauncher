@@ -18,6 +18,7 @@
 #include "LauncherState.h"
 #include "LauncherUpdater.h"
 #include "ManifestManager.h"
+#include "Preflight.h"
 #include "Logger.h"
 #include "UpdateCoordinator.h"
 #include "UpdateInstaller.h"
@@ -47,7 +48,21 @@ std::vector<std::string> LauncherPresenter::GetEndpoints() const
 bool LauncherPresenter::FetchFromCDN(const std::string& path, std::string& outBody) const
 {
     EndpointManager endpoints(GetEndpoints(), config::IsCDNUsingSSL);
-    return endpoints.Fetch(path, outBody);
+    if (path != "/manifest.json")
+        return endpoints.Fetch(path, outBody);
+
+    // The manifest is ~1.8 MB for the real client; ask first whether it changed.
+    // A 304 hands back bytes that are still signature-checked by every parse.
+    EndpointManager::CachedBody cache;
+    {
+        std::lock_guard<std::mutex> lock(manifestCacheMutex_);
+        cache = manifestCache_;
+    }
+    if (!endpoints.FetchCached(path, cache, outBody))
+        return false;
+    std::lock_guard<std::mutex> lock(manifestCacheMutex_);
+    manifestCache_ = std::move(cache);
+    return true;
 }
 
 std::string LauncherPresenter::FetchFromCDN(const std::string& path) const
@@ -312,7 +327,10 @@ void LauncherPresenter::OnConnect(
                 switch (preflight)
                 {
                 case Preflight::NeedsUpdate:
-                    message = lang::GetString("launcher_preflight_update");
+                case Preflight::NeedsRepair:
+                    message = lang::GetString(preflight == Preflight::NeedsRepair
+                                                  ? "launcher_preflight_repair"
+                                                  : "launcher_preflight_update");
                     isWorkerDone_.store(false, std::memory_order_release);
                     pendingAutoUpdate_.store(true, std::memory_order_release);
                     break;
@@ -415,55 +433,35 @@ void LauncherPresenter::OnConnect(
 
 LauncherPresenter::Preflight LauncherPresenter::CheckLatestBeforeLaunch()
 {
-    auto maintenance = std::async(std::launch::async, [this]()
-    {
-        std::string body;
-        FetchFromCDN("/maintenance.txt", body);
-        return body;
-    });
+    wchar_t exePath[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
 
-    std::string manifest;
-    const bool fetched = FetchFromCDN("/manifest.json", manifest);
-    std::string maint = maintenance.get();
-    maint.erase(maint.find_last_not_of(" \n\r\t") + 1);
-    maint.erase(0, maint.find_first_not_of(" \n\r\t"));
-    if (maint == "true")
+    const preflight::Outcome outcome = preflight::Run(
+        [this](const std::string& path, std::string& body) { return FetchFromCDN(path, body); },
+        std::filesystem::path(exePath));
+    // Always logged: it is the gate in front of every game start.
+    Logger::LogError(preflight::Describe(outcome));
+
+    switch (outcome.result)
+    {
+    case preflight::Result::Maintenance:
         return Preflight::Maintenance;
-    if (!fetched || manifest.empty())
+    case preflight::Result::Unreachable:
         return Preflight::Unreachable;
-    LauncherState::SetServerStatus(ServerStatus::Online);
-
-    // Unchanged manifest since the last full update: only the local files can differ.
-    std::vector<Arquivo> files;
-    int localVersion = VersionManager::Load();
-    const int latestVersion = ManifestManager::Parse(manifest, files, false, localVersion);
-    if (files.empty())
-        return Preflight::Unreachable; // invalid or unsigned manifest: cannot vouch for anything
-
-    LauncherEntry launcher;
-    if (ManifestManager::ParseLauncherEntry(manifest, launcher))
-    {
-        wchar_t exePath[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-        const std::string ownHash = integrity::createHashFromFile(std::filesystem::path(exePath).string(), launcher.Hash);
-        if (!ownHash.empty() && _stricmp(ownHash.c_str(), launcher.Hash.c_str()) != 0)
-        {
-            Logger::Log("Preflight: launcher is outdated");
-            return Preflight::NeedsUpdate;
-        }
-    }
-
-    FileVerifier verifier;
-    const int outdated = verifier.CountUpdates(files, false);
-    if (outdated > 0)
-    {
-        Logger::Log("Preflight: " + std::to_string(outdated) + " file(s) differ from the latest manifest");
-        return Preflight::NeedsUpdate;
+    case preflight::Result::NeedsUpdate:
+        LauncherState::SetServerStatus(ServerStatus::Online);
+        // Same version as installed and the same launcher: local files went missing or changed.
+        return (!outcome.launcherOutdated && outcome.latestVersion == VersionManager::Load())
+            ? Preflight::NeedsRepair
+            : Preflight::NeedsUpdate;
+    case preflight::Result::UpToDate:
+        break;
     }
 
     // Confirmed against the newest manifest (restores the seal after an offline attempt).
-    LauncherState::verifiedVersion.store(latestVersion, std::memory_order_relaxed);
-    LauncherState::verifiedFiles.store(static_cast<int>(files.size()), std::memory_order_relaxed);
+    LauncherState::SetServerStatus(ServerStatus::Online);
+    LauncherState::verifiedVersion.store(outcome.latestVersion, std::memory_order_relaxed);
+    LauncherState::verifiedFiles.store(static_cast<int>(outcome.fileCount), std::memory_order_relaxed);
     return Preflight::UpToDate;
 }
 

@@ -93,6 +93,7 @@
   "launcher_play_locked_hint": "รอให้อัปเดตเสร็จก่อนจึงจะเล่นได้",
   "launcher_preflight_checking": "กำลังยืนยันเวอร์ชันล่าสุด...",
   "launcher_preflight_update": "มีอัปเดตใหม่ กำลังอัปเดตก่อนเข้าเล่น...",
+  "launcher_preflight_repair": "ไฟล์เกมบางไฟล์หายไปหรือถูกแก้ไข กำลังซ่อมแซมก่อนเข้าเล่น...",
   "launcher_preflight_offline": "ไม่สามารถยืนยันเวอร์ชันล่าสุดได้ โปรดตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
   "launcher_verified_badge": "ตรวจสอบไคลเอนต์แล้ว · v{version} · {files} ไฟล์"
 }
