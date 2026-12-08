@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 
 #include "Config.h"
 #include "Language.h"
@@ -75,11 +76,10 @@ void RunConfigTests()
 
     // ── Test 4: Partial JSON only updates specified fields ───────────────────
     {
-        const char* json = R"({ "region": "japan", "game_exec": "Bin/game.bin" })";
+        const char* json = R"({ "game_exec": "Bin/game.bin" })";
         const std::wstring dir = WriteTempConfig(json);
         const std::string cdnBefore = config::LauncherCDN;
         config::Load(dir);
-        assert(config::Region == "japan");
         assert(config::GameExecName == "Bin/game.bin");
         assert(config::LauncherCDN == cdnBefore && "Other fields must remain unchanged");
         RemoveTempConfig();
@@ -132,73 +132,40 @@ void RunConfigTests()
         assert(config::LauncherCDN == "test.cdn.local/v2" && "root config.json must survive user settings file");
         assert(config::IsCDNUsingSSL == false);
         assert(config::MultiClient == true && "LauncherData/config.json has the last word");
-        assert(config::Language == "pt-br");
         assert(!config::ManifestPublicKeyPem.empty() && "embedded production key must be present");
 
         std::filesystem::remove_all(tmpDir);
     }
 
-    // ── Test 7: Language (i18n) loading & fallback ─────────────────────────
+    // ── Test 7: English-only UI text; old language/region settings are dropped ─
     {
-        const std::filesystem::path tmpDir =
-            std::filesystem::temp_directory_path() / "TricksterLauncherTests_Lang";
-        const std::filesystem::path langDir = tmpDir / "LauncherData" / "lang";
-        std::filesystem::create_directories(langDir);
-
-        const std::filesystem::path ptFile = langDir / "pt-br.json";
-        std::ofstream f(ptFile);
-        f << R"({ "launcher_game_start": "INICIAR JOGO", "launcher_options": "OPÇÕES" })";
-        f.close();
-
-        // Default before custom load
-        lang::Load(tmpDir.wstring(), "en-us");
-        assert(lang::GetString("launcher_game_start") == "GAME START");
-
-        // Load custom pt-br
-        bool loaded = lang::Load(tmpDir.wstring(), "pt-br");
-        assert(loaded == true);
-        assert(lang::GetString("launcher_game_start") == "INICIAR JOGO");
-        assert(lang::GetString("launcher_options") == "OPÇÕES");
-        // Key missing from the JSON falls back to the built-in pt-br table
-        assert(lang::GetString("launcher_exit") == "SAIR");
-
-        // Reset back to en-us
-        lang::Load(tmpDir.wstring(), "en-us");
-        assert(lang::GetString("launcher_game_start") == "GAME START");
-
-        // Test discovery of languages
-        auto available = lang::GetAvailableLanguages(tmpDir.wstring());
-        bool foundPt = false;
-        bool foundEn = false;
-        for (const auto& item : available) {
-            if (item.code == "pt-br") foundPt = true;
-            if (item.code == "en-us") foundEn = true;
-        }
-        assert(foundPt);
-        assert(foundEn);
-
-        // Test pt-br language switching and region synchronization
-        lang::SetLanguage("pt-br", tmpDir.wstring());
-        assert(lang::GetCurrentLanguage() == "pt-br");
-        assert(lang::IsThai() == false);
-        assert(config::Region == "english");
-        assert(lang::GetString("launcher_game_start") == "INICIAR JOGO");
-
-        // Test Thai language switching and region synchronization
-        lang::SetLanguage("th", tmpDir.wstring());
-        assert(lang::IsThai() == true);
-        assert(config::Region == "thailand");
-        assert(lang::GetString("launcher_game_start") == "เริ่มเกม");
-        assert(lang::GetString("launcher_options") == "ตั้งค่า");
-        assert(lang::GetString("launcher_exit") == "ออก");
-
-        // Test English language switching and region synchronization
-        lang::SetLanguage("en", tmpDir.wstring());
-        assert(lang::IsThai() == false);
-        assert(config::Region == "english");
         assert(lang::GetString("launcher_game_start") == "GAME START");
         assert(lang::GetString("launcher_options") == "OPTION");
         assert(lang::GetString("launcher_exit") == "EXIT");
+        assert(lang::GetString("settings_tab_graphics") == "Graphics & capture");
+        assert(lang::GetString("no_such_key") == "no_such_key");
+
+        // A user file written by an older launcher keeps working, and the next
+        // save removes the language/region it stored.
+        const std::filesystem::path tmpDir =
+            std::filesystem::temp_directory_path() / "TricksterLauncherTests_Lang";
+        std::filesystem::create_directories(tmpDir / "LauncherData");
+        const std::filesystem::path userFile = tmpDir / "LauncherData" / "config.json";
+        {
+            std::ofstream user(userFile);
+            user << R"({ "language": "th-th", "region": "english", "multi_client": false })";
+        }
+        config::Load(tmpDir.wstring());
+        assert(config::MultiClient == false);
+        assert(lang::GetString("launcher_game_start") == "GAME START");
+
+        config::Save(tmpDir.wstring());
+        std::ifstream saved(userFile);
+        const std::string text((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+        saved.close();
+        assert(text.find("\"language\"") == std::string::npos);
+        assert(text.find("\"region\"") == std::string::npos);
+        assert(text.find("\"multi_client\"") != std::string::npos);
 
         std::filesystem::remove_all(tmpDir);
     }

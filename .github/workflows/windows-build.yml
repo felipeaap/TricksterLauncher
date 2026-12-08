@@ -66,7 +66,7 @@ jobs:
         if: success()
         run: |
           # 1. Launcher Client Package: a single exe. Production CDN/auth, the manifest
-          #    public key, the languages and the banner are compiled in; self-update
+          #    public key, the UI text and the banner are compiled in; self-update
           #    swaps the exe in place, so LauncherUpdater.exe is no longer shipped.
           New-Item -ItemType Directory -Force -Path "Output\ReleasePackage" | Out-Null
           Copy-Item "Output\Trickster Launcher\Splash.exe" "Output\ReleasePackage\"

@@ -140,10 +140,7 @@ int LauncherApplication::Run(HINSTANCE instance, int commandShow) const
 
     // ── Config.json ─────────────────────────────────────────────────────────
     config::Load(folderPath);
-    Logger::Log("Config loaded (cdn=" + config::LauncherCDN + ", lang=" + config::Language + ")");
-
-    // ── Language (i18n) ──────────────────────────────────────────────────────
-    lang::Load(folderPath, config::Language);
+    Logger::Log("Config loaded (cdn=" + config::LauncherCDN + ")");
 
     // ── Write-permission check ──────────────────────────────────────────────
     // The launcher never self-elevates (silent "runas" relaunches are a strong

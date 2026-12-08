@@ -1,7 +1,6 @@
 #include "SetupModal.h"
 #include "Language.h"
 #include "Logger.h"
-#include "LauncherState.h"
 #include "Theme.h"
 #include <algorithm>
 #include <cmath>
@@ -327,11 +326,11 @@ bool SetupModal::CloseButton(const ImVec2& pos, float size) noexcept
 
 void SetupModal::Tabs(const ImVec2& pos, float width, ImFont* font) noexcept
 {
-    const std::string titles[4] = {
+    constexpr int kTabCount = 3;
+    const std::string titles[kTabCount] = {
         lang::GetString("settings_tab_video"),
         lang::GetString("settings_tab_audio"),
         lang::GetString("settings_tab_graphics"),
-        lang::GetString("settings_tab_language"),
     };
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -340,23 +339,23 @@ void SetupModal::Tabs(const ImVec2& pos, float width, ImFont* font) noexcept
     dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + kTabsH), theme::Chrome, theme::RadiusSm + 2.0f);
 
     // Segments share the free space equally on top of their text, so long labels
-    // (pt-br "Graficos e captura") keep their full width instead of being cut.
+    // keep their full width instead of being cut.
     const float inner = 4.0f;
     const float avail = width - inner * 2.0f;
-    float textW[4];
+    float textW[kTabCount];
     float sum = 0.0f;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kTabCount; ++i)
     {
         textW[i] = TextWidth(font, titles[i]);
         sum += textW[i];
     }
-    const bool proportional = sum + 4 * 16.0f <= avail;
-    const float extra = proportional ? (avail - sum) / 4.0f : 0.0f;
+    const bool proportional = sum + kTabCount * 16.0f <= avail;
+    const float extra = proportional ? (avail - sum) / kTabCount : 0.0f;
 
     float x = pos.x + inner;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kTabCount; ++i)
     {
-        const float segW = proportional ? textW[i] + extra : avail / 4.0f;
+        const float segW = proportional ? textW[i] + extra : avail / kTabCount;
         const ImVec2 segPos(x, pos.y + inner);
         const ImVec2 segSize(segW, kTabsH - inner * 2.0f);
         const std::string id = "##settings_tab_" + std::to_string(i);
@@ -601,72 +600,6 @@ void SetupModal::RenderGraphicsTab(const ImVec2& o, float width, const Fonts& fo
     }
 }
 
-void SetupModal::RenderLanguageTab(const ImVec2& o, float width, const Fonts& fonts) noexcept
-{
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wp = ImGui::GetWindowPos();
-
-    PaintText(dl, fonts.label, ImVec2(wp.x + o.x, wp.y + o.y), theme::Text, lang::GetString("settings_lang_label"), width);
-    PaintText(dl, fonts.caption, ImVec2(wp.x + o.x, wp.y + o.y + 22.0f), theme::TextMuted, lang::GetString("settings_lang_hint"), width);
-
-    const std::string currentLang = lang::GetCurrentLanguage();
-    const auto languages = lang::GetAvailableLanguages();
-    const float rowH = 50.0f;
-    float y = o.y + 52.0f;
-
-    for (size_t i = 0; i < languages.size(); ++i)
-    {
-        const auto& info = languages[i];
-        const std::string id = "##lang_row_" + info.code;
-        const bool selected = (currentLang == info.code);
-
-        ImGui::SetCursorPos(ImVec2(o.x, y));
-        const bool pressed = ImGui::InvisibleButton(id.c_str(), ImVec2(width, rowH));
-        const bool hovered = ImGui::IsItemHovered();
-        if (hovered)
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        const float hov = Animate(id, hovered && !selected);
-        const float sel = Animate(id + "_sel", selected, 18.0f);
-
-        const ImVec2 p0 = ImGui::GetItemRectMin();
-        const ImVec2 p1 = ImGui::GetItemRectMax();
-        const ImU32 fill = BlendCol(BlendCol(theme::Surface, theme::SurfaceHover, hov), theme::SurfaceAlt, sel);
-        const ImU32 border = BlendCol(BlendCol(theme::Border, theme::BorderStrong, hov), theme::Primary, sel);
-        dl->AddRectFilled(p0, p1, fill, theme::RadiusSm + 2.0f);
-        dl->AddRect(p0, p1, border, theme::RadiusSm + 2.0f, 0, selected ? 1.5f : 1.0f);
-
-        // Radio indicator
-        const ImVec2 c(p1.x - 26.0f, p0.y + rowH * 0.5f);
-        if (sel > 0.5f)
-        {
-            dl->AddCircleFilled(c, 10.0f, theme::Primary, 24);
-            dl->AddLine(ImVec2(c.x - 4.5f, c.y + 0.5f), ImVec2(c.x - 1.5f, c.y + 3.5f), theme::OnPrimary, 2.0f);
-            dl->AddLine(ImVec2(c.x - 1.5f, c.y + 3.5f), ImVec2(c.x + 4.5f, c.y - 3.0f), theme::OnPrimary, 2.0f);
-        }
-        else
-        {
-            dl->AddCircle(c, 9.5f, BlendCol(theme::BorderStrong, theme::Primary, hov * 0.6f), 24, 1.5f);
-        }
-
-        const float textMaxW = width - 16.0f - 52.0f;
-        PaintText(dl, fonts.label, ImVec2(p0.x + 16.0f, p0.y + 8.0f), theme::Text, info.displayName, textMaxW);
-        std::string code = info.code;
-        std::transform(code.begin(), code.end(), code.begin(), [](unsigned char ch) { return static_cast<char>(toupper(ch)); });
-        PaintText(dl, fonts.caption, ImVec2(p0.x + 16.0f, p0.y + 28.0f), theme::TextMuted, code, textMaxW);
-
-        if (pressed && !selected)
-        {
-            lang::SetLanguage(info.code);
-            if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
-            {
-                std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                LauncherState::fileString = lang::GetString("launcher_worker_complete");
-            }
-        }
-        y += rowH + 8.0f;
-    }
-}
-
 void SetupModal::Render(const Fonts& fontsIn, const ImVec2& parentSize) noexcept
 {
     if (!isOpen_)
@@ -736,8 +669,7 @@ void SetupModal::Render(const Fonts& fontsIn, const ImVec2& parentSize) noexcept
         {
         case 0: RenderVideoTab(contentOrigin, contentW, fonts); break;
         case 1: RenderAudioTab(contentOrigin, contentW, fonts); break;
-        case 2: RenderGraphicsTab(contentOrigin, contentW, fonts); break;
-        default: RenderLanguageTab(contentOrigin, contentW, fonts); break;
+        default: RenderGraphicsTab(contentOrigin, contentW, fonts); break;
         }
 
         // Footer

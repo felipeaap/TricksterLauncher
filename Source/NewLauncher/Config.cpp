@@ -16,8 +16,6 @@ namespace config
     std::string LauncherCDN             = production::Cdn;
     std::vector<std::string> LauncherCDNBackups = {};
     std::string GameExecName            = production::GameExec;
-    std::string Region                  = "thailand";
-    std::string Language                = "en-us";
     bool IsCDNUsingSSL                  = production::UseSsl;
     std::string AuthEndpointURL         = production::AuthEndpoint;
     std::string AuthToken               = "";
@@ -116,8 +114,6 @@ namespace config
                 getString ("subtitle",      SubTitle);
                 getString ("cdn",           LauncherCDN);
                 getString ("game_exec",     GameExecName);
-                getString ("region",        Region);
-                getString ("language",      Language);
                 getBool   ("use_ssl",       IsCDNUsingSSL);
                 getBool   ("manifest_require_signature", ManifestRequireSignature);
                 getString ("manifest_public_key_pem",    ManifestPublicKeyPem);
@@ -242,8 +238,9 @@ namespace config
             }
 
             j["multi_client"] = MultiClient;
-            j["language"] = Language;
-            j["region"] = Region;
+            // Older launchers stored a UI language and game region here; both are gone.
+            j.erase("language");
+            j.erase("region");
 
             std::filesystem::create_directories(configPath.parent_path());
             std::ofstream outFile(configPath);
