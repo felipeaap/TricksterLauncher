@@ -58,18 +58,25 @@ std::string DigestFile(const std::string& filePath, const EVP_MD* algorithm) noe
 
     if (success && fileSize.QuadPart > 0)
     {
-        // Try Memory Mapping first for zero-copy kernel page hashing
+        const unsigned long long totalBytes = static_cast<unsigned long long>(fileSize.QuadPart);
+        unsigned long long offset = 0;
+
+        // Try memory mapping first for zero-copy kernel page hashing. In this
+        // 32-bit process the verifier hashes many files in parallel, so the
+        // address space can run out and MapViewOfFile can fail for large files.
+        // That is not a read error: stop mapping and hash the rest of the file
+        // with ReadFile from the same offset instead of returning no hash
+        // (which would mark an intact file as outdated and re-download it).
         HANDLE hMap = CreateFileMappingW(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
         if (hMap)
         {
             SYSTEM_INFO sysInfo{};
             GetSystemInfo(&sysInfo);
             const DWORD allocGranularity = sysInfo.dwAllocationGranularity > 0 ? sysInfo.dwAllocationGranularity : 65536;
-            const DWORD_PTR chunkSize = 16 * 1024 * 1024; // 16 MB chunk mapping
+            // Small views: the thread pool can run 100+ hashes at once, and 16 MB
+            // views exhausted the 2 GB address space of this x86 process.
+            const DWORD_PTR chunkSize = 2 * 1024 * 1024; // 2 MB chunk mapping
             const DWORD_PTR alignedChunkSize = (chunkSize / allocGranularity) * allocGranularity;
-
-            unsigned long long offset = 0;
-            const unsigned long long totalBytes = static_cast<unsigned long long>(fileSize.QuadPart);
 
             while (offset < totalBytes && success)
             {
@@ -87,10 +94,7 @@ std::string DigestFile(const std::string& filePath, const EVP_MD* algorithm) noe
                     currentChunk);
 
                 if (!pData)
-                {
-                    success = false;
-                    break;
-                }
+                    break; // fall back to ReadFile below
 
                 if (EVP_DigestUpdate(context, pData, currentChunk) != 1)
                 {
@@ -103,9 +107,14 @@ std::string DigestFile(const std::string& filePath, const EVP_MD* algorithm) noe
 
             CloseHandle(hMap);
         }
-        else
+
+        if (success && offset < totalBytes)
         {
-            // Fallback to buffered sequential ReadFile if mapping failed
+            LARGE_INTEGER position{};
+            position.QuadPart = static_cast<LONGLONG>(offset);
+            if (!SetFilePointerEx(hFile, position, nullptr, FILE_BEGIN))
+                success = false;
+
             std::array<unsigned char, 131072> buffer{};
             while (success)
             {
@@ -120,7 +129,11 @@ std::string DigestFile(const std::string& filePath, const EVP_MD* algorithm) noe
                     break;
 
                 success = (EVP_DigestUpdate(context, buffer.data(), bytesRead) == 1);
+                offset += bytesRead;
             }
+
+            if (success && offset != totalBytes)
+                success = false;
         }
     }
 
