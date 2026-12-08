@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "../Source/NewLauncher/GameLauncher.h"
 
@@ -71,22 +73,56 @@ void RunGameLauncherTests()
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
-            // Expected format: "<path>" testuser,testuser,mypassword,Trickster,22,thailand,|
+            // Expected format: "<path>" login,testuser,mypassword,Trickster,25,thailand,|
             assert(cmd.find("\"" + (tmpDir / "Trickster/trickster.bin").string() + "\"") == 0);
-            assert(cmd.find("testuser,testuser,mypassword,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd.find("login,testuser,mypassword,Trickster,25,thailand,|") != std::string::npos);
         }
 
-        // ── Test 5: BuildCommandLine with custom region ──
+        // ── Test 4b: environment carries the same credentials as the legacy launcher ──
         {
             GameLauncher::Options opt;
-            opt.account = "player_jp";
-            opt.password = "secret_jp";
-            opt.region = "japan";
+            opt.account = "env,user";
+            opt.password = "env\"pass";
+            opt.region = "";
+
+            const std::vector<wchar_t> env = GameLauncher(opt).BuildEnvironment();
+            assert(env.size() >= 2 && env[env.size() - 1] == L'\0' && env[env.size() - 2] == L'\0');
+
+            std::vector<std::wstring> entries;
+            for (const wchar_t* e = env.data(); *e; e += wcslen(e) + 1)
+                entries.emplace_back(e);
+            auto has = [&](const std::wstring& v) { return std::find(entries.begin(), entries.end(), v) != entries.end(); };
+            assert(has(L"TRICKSTER_AUTH_USER=envuser"));
+            assert(has(L"TRICKSTER_AUTH_PASS=envpass"));
+            assert(has(L"TRICKSTER_REGION=thailand"));
+            assert(entries.size() > 3); // inherited environment is kept
+
+            GameLauncher::Options custom;
+            custom.account = "user";
+            custom.commandLineArgs = "-debug";
+            assert(GameLauncher(custom).BuildEnvironment().empty());
+        }
+
+        // ── Test 5: region setting is mapped to a token trickster.bin accepts ──
+        {
+            // The English UI stores region "english"; the client only knows "gsp".
+            // Passing "english" left the client on the Korean default and it crashed.
+            GameLauncher::Options opt;
+            opt.account = "player_us";
+            opt.password = "secret_us";
+            opt.region = "english";
 
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
+            assert(cmd.find("login,player_us,secret_us,Trickster,25,gsp,|") != std::string::npos);
+            assert(cmd.find("english") == std::string::npos);
 
-            assert(cmd.find("player_jp,player_jp,secret_jp,Trickster,22,japan,|") != std::string::npos);
+            assert(GameLauncher::ToClientRegionToken("english") == "gsp");
+            assert(GameLauncher::ToClientRegionToken("English") == "gsp");
+            assert(GameLauncher::ToClientRegionToken("gsp") == "gsp");
+            assert(GameLauncher::ToClientRegionToken("thailand") == "thailand");
+            assert(GameLauncher::ToClientRegionToken("") == "thailand");
+            assert(GameLauncher::ToClientRegionToken("japan") == "thailand");
         }
 
         // ── Test 6: BuildCommandLine with custom commandLineArgs overriding credentials ──
@@ -103,7 +139,7 @@ void RunGameLauncherTests()
             assert(cmd.find("user,user") == std::string::npos);
         }
 
-        // ── Test 7: BuildCommandLine quotes sanitization with age 22 ──
+        // ── Test 7: BuildCommandLine quotes sanitization (legacy format) ──
         {
             GameLauncher::Options opt;
             opt.account = "user\"name";
@@ -113,7 +149,7 @@ void RunGameLauncherTests()
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
-            assert(cmd.find("username,username,p@ssword,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd.find("login,username,p@ssword,Trickster,25,thailand,|") != std::string::npos);
         }
 
         // ── Test 8: BuildCommandLine comma sanitization (prevent CSV injection) ──
@@ -127,7 +163,7 @@ void RunGameLauncherTests()
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
             // Commas should be stripped from credentials
-            assert(cmd.find("userinjection,userinjection,password,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd.find("login,userinjection,password,Trickster,25,thailand,|") != std::string::npos);
             assert(cmd.find("user,injection") == std::string::npos);
         }
 
@@ -157,9 +193,9 @@ void RunGameLauncherTests()
             GameLauncher launcher3(opt3);
             const std::string cmd3 = launcher3.BuildCommandLine(tmpDir);
 
-            assert(cmd1.find("account_primary,account_primary,pass123,Trickster,22,thailand,|") != std::string::npos);
-            assert(cmd2.find("account_secondary,account_secondary,pass456,Trickster,22,thailand,|") != std::string::npos);
-            assert(cmd3.find("account_tertiary,account_tertiary,pass789,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd1.find("login,account_primary,pass123,Trickster,25,thailand,|") != std::string::npos);
+            assert(cmd2.find("login,account_secondary,pass456,Trickster,25,thailand,|") != std::string::npos);
+            assert(cmd3.find("login,account_tertiary,pass789,Trickster,25,thailand,|") != std::string::npos);
             assert(cmd1 != cmd2);
             assert(cmd2 != cmd3);
         }
@@ -182,7 +218,7 @@ void RunGameLauncherTests()
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
 
             assert(cmd.find("my_custom_client.bin") != std::string::npos);
-            assert(cmd.find("custom_user,custom_user,custom_pass,Trickster,22,thailand,|") != std::string::npos);
+            assert(cmd.find("login,custom_user,custom_pass,Trickster,25,thailand,|") != std::string::npos);
         }
     }
     catch (...)
