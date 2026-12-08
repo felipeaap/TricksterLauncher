@@ -3,7 +3,6 @@
 #include <chrono>
 #include <thread>
 #include <algorithm>
-#include <cctype>
 #include <utility>
 #include <tlhelp32.h>
 #include "Config.h"
@@ -16,6 +15,13 @@ constexpr const char* kGameExecutable = "Trickster.exe";
 // Same client-type/version token the legacy launcher passes; the client
 // fails to open its data tables (CharacterInfo) with the old value 22.
 constexpr const char* kClientToken = "Trickster,25";
+// trickster.bin startup region token. Always Thai: it is the only data set
+// (libconfig_thai) kept in sync with the server, as in the legacy launcher.
+// "gsp" loads libconfig_eng, which is weeks behind (146 tables missing, incl.
+// AppearanceChromaColors -> the server rejects the player's appearance), and any
+// other token leaves the client on its Korean default and it crashes on start.
+// The UI language never changes this; the client DLL picks text tables itself.
+constexpr const char* kClientRegion = "thailand";
 
 std::string StripSeparators(std::string value)
 {
@@ -51,20 +57,6 @@ bool IsAuthVariable(const wchar_t* entry)
 GameLauncher::GameLauncher(Options options)
     : options_(std::move(options))
 {
-}
-
-std::string GameLauncher::ToClientRegionToken(const std::string& region)
-{
-    // trickster.bin only knows these startup tokens (Engine__MainInitialization):
-    // "gsp" -> USA data (libconfig_eng), "thailand" -> Thai data (libconfig_thai).
-    // Anything else leaves the client on its Korean default, which needs a
-    // libconfig.dat this server does not ship, and it crashes loading CharacterInfo.
-    std::string lower = region;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (lower == "gsp" || lower == "english" || lower == "usa")
-        return "gsp";
-    return "thailand";
 }
 
 std::filesystem::path GameLauncher::ResolveGamePath(
@@ -115,7 +107,7 @@ std::string GameLauncher::BuildCommandLine(const std::filesystem::path& launcher
         // Same format as the legacy launcher: login,<id>,<password>,Trickster,25,<region>,|
         std::string safeAccount = StripSeparators(options_.account);
         std::string safePassword = StripSeparators(options_.password);
-        const std::string region = ToClientRegionToken(options_.region);
+        const std::string region = kClientRegion;
         cmdLine += " login," + safeAccount + "," + safePassword + "," + kClientToken + "," + region + ",|";
         SecureZeroMemory(safePassword.data(), safePassword.size());
     }
@@ -139,7 +131,7 @@ std::vector<wchar_t> GameLauncher::BuildEnvironment() const
         FreeEnvironmentStringsW(current);
     }
 
-    const std::string region = ToClientRegionToken(options_.region);
+    const std::string region = kClientRegion;
     for (const auto& [name, value] : {
              std::pair<std::wstring, std::wstring>{ L"TRICKSTER_AUTH_USER", Widen(StripSeparators(options_.account)) },
              std::pair<std::wstring, std::wstring>{ L"TRICKSTER_AUTH_PASS", Widen(StripSeparators(options_.password)) },
