@@ -14,13 +14,10 @@ public:
         std::string account;
         std::string password;
         std::string gameExecPath;
-        std::string region;
     };
 
     explicit GameLauncher(Options options = {});
 
-    // Maps the launcher region setting to a startup token trickster.bin accepts.
-    static std::string ToClientRegionToken(const std::string& region);
     static std::filesystem::path ResolveGamePath(const std::filesystem::path& launcherDirectory, const std::string& gameExecPath = {});
     std::string BuildCommandLine(const std::filesystem::path& launcherDirectory) const;
     /// Environment block for the client (current environment plus TRICKSTER_AUTH_USER,

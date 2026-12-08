@@ -68,7 +68,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt;
             opt.account = "testuser";
             opt.password = "mypassword";
-            opt.region = ""; // should default to "thailand"
 
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
@@ -83,7 +82,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt;
             opt.account = "env,user";
             opt.password = "env\"pass";
-            opt.region = "";
 
             const std::vector<wchar_t> env = GameLauncher(opt).BuildEnvironment();
             assert(env.size() >= 2 && env[env.size() - 1] == L'\0' && env[env.size() - 2] == L'\0');
@@ -103,26 +101,19 @@ void RunGameLauncherTests()
             assert(GameLauncher(custom).BuildEnvironment().empty());
         }
 
-        // ── Test 5: region setting is mapped to a token trickster.bin accepts ──
+        // ── Test 5: client region token is always "thailand" ──
         {
-            // The English UI stores region "english"; the client only knows "gsp".
-            // Passing "english" left the client on the Korean default and it crashed.
+            // Only libconfig_thai is in sync with the server; "gsp"/"english"
+            // used to load stale or missing data (appearance rejected / crash).
             GameLauncher::Options opt;
             opt.account = "player_us";
             opt.password = "secret_us";
-            opt.region = "english";
 
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
-            assert(cmd.find("login,player_us,secret_us,Trickster,25,gsp,|") != std::string::npos);
+            assert(cmd.find("login,player_us,secret_us,Trickster,25,thailand,|") != std::string::npos);
+            assert(cmd.find("gsp") == std::string::npos);
             assert(cmd.find("english") == std::string::npos);
-
-            assert(GameLauncher::ToClientRegionToken("english") == "gsp");
-            assert(GameLauncher::ToClientRegionToken("English") == "gsp");
-            assert(GameLauncher::ToClientRegionToken("gsp") == "gsp");
-            assert(GameLauncher::ToClientRegionToken("thailand") == "thailand");
-            assert(GameLauncher::ToClientRegionToken("") == "thailand");
-            assert(GameLauncher::ToClientRegionToken("japan") == "thailand");
         }
 
         // ── Test 6: BuildCommandLine with custom commandLineArgs overriding credentials ──
@@ -144,7 +135,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt;
             opt.account = "user\"name";
             opt.password = "p@ss\"word";
-            opt.region = "thailand";
 
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
@@ -157,7 +147,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt;
             opt.account = "user,injection";
             opt.password = "pass,word";
-            opt.region = "thailand";
 
             GameLauncher launcher(opt);
             const std::string cmd = launcher.BuildCommandLine(tmpDir);
@@ -173,7 +162,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt1;
             opt1.account = "account_primary";
             opt1.password = "pass123";
-            opt1.region = "thailand";
             GameLauncher launcher1(opt1);
             const std::string cmd1 = launcher1.BuildCommandLine(tmpDir);
 
@@ -181,7 +169,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt2;
             opt2.account = "account_secondary";
             opt2.password = "pass456";
-            opt2.region = "thailand";
             GameLauncher launcher2(opt2);
             const std::string cmd2 = launcher2.BuildCommandLine(tmpDir);
 
@@ -189,7 +176,6 @@ void RunGameLauncherTests()
             GameLauncher::Options opt3;
             opt3.account = "account_tertiary";
             opt3.password = "pass789";
-            opt3.region = "thailand";
             GameLauncher launcher3(opt3);
             const std::string cmd3 = launcher3.BuildCommandLine(tmpDir);
 

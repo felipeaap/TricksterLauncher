@@ -588,7 +588,6 @@ bool LauncherPresenter::LaunchGame(const std::string& account, const std::string
     options.account = account;
     options.password = password;
     options.gameExecPath = config::GameExecName;
-    options.region = config::Region;
 
     GameLauncher launcher(options);
     const auto gamePath = GetGamePath();
