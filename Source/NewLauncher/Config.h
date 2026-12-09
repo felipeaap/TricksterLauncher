@@ -9,8 +9,6 @@ namespace config
     extern std::string LauncherCDN;
     extern std::vector<std::string> LauncherCDNBackups;
     extern std::string GameExecName;
-    extern std::string Region;
-    extern std::string Language;
     extern bool IsCDNUsingSSL;
 
     // Authentication endpoint (auth.php / launcher_auth.php)

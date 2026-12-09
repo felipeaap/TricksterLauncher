@@ -8,7 +8,6 @@
   ],
   "use_ssl": true,
   "game_exec": "Trickster/trickster.bin",
-  "region": "thailand",
   "manifest_require_signature": true,
   "manifest_public_key_pem": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----",
   "pinned_cert_hashes": [],

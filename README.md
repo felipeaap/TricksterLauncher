@@ -67,7 +67,6 @@ To update client files on the CDN/Patch Server, place game update files inside t
   "subtitle": "Game Launcher",
   "cdn": "127.0.0.1/patch",
   "use_ssl": false,
-  "game_exec": "Trickster/trickster.bin",
-  "region": "thailand"
+  "game_exec": "Trickster/trickster.bin"
 }
 ```

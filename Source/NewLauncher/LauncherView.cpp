@@ -1333,7 +1333,7 @@ void LauncherView::RenderTopBar(const LauncherViewState& state, const LauncherVi
         if (fontLabel_) ImGui::PopFont();
     }
 
-    // Right side, laid out right-to-left: close, minimize, status, language.
+    // Right side, laid out right-to-left: close, minimize, status.
     const float btn = 32.0f;
     const float by = floorf((h - btn) * 0.5f);
     float rx = w - theme::Pad - btn;
@@ -1400,46 +1400,6 @@ void LauncherView::RenderTopBar(const LauncherViewState& state, const LauncherVi
     dl->AddCircleFilled(ImVec2(rx, h * 0.5f), 4.0f, dotCol);
     dl->AddText(ImVec2(rx + 10.0f, floorf((h - st.y) * 0.5f)), statusCol, statusText.c_str());
     if (fontLabel_) ImGui::PopFont();
-
-    // Language chip -> popup with every available language
-    rx -= 24.0f + 56.0f;
-    std::string code = lang::GetCurrentLanguage();
-    std::string shortCode = code.substr(0, 2);
-    for (auto& ch : shortCode)
-        ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
-    if (FlatButton("##btn_lang", shortCode.c_str(), ImVec2(rx, by), ImVec2(56.0f, btn), FlatButtonKind::Chrome, modalActive, fontLabel_))
-        ImGui::OpenPopup("##lang_popup");
-
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 10.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, ToVec4(theme::Surface));
-    ImGui::PushStyleColor(ImGuiCol_Border, ToVec4(theme::Border));
-    ImGui::PushStyleColor(ImGuiCol_Header, ToVec4(theme::PrimarySoft));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ToVec4(theme::SurfaceAlt));
-    ImGui::PushStyleColor(ImGuiCol_Text, ToVec4(theme::Text));
-    ImGui::SetNextWindowPos(ImVec2(rx, by + btn + 6.0f));
-    if (ImGui::BeginPopup("##lang_popup"))
-    {
-        if (fontRegular_) ImGui::PushFont(fontRegular_);
-        for (const auto& info : lang::GetAvailableLanguages())
-        {
-            const bool active = (info.code == code);
-            if (ImGui::Selectable(info.displayName.c_str(), active, 0, ImVec2(180.0f, 0.0f)) && !active)
-            {
-                lang::SetLanguage(info.code);
-                if (LauncherState::fileProgress.load(std::memory_order_relaxed) >= 1.0f)
-                {
-                    std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                    LauncherState::fileString = lang::GetString("launcher_worker_complete");
-                }
-            }
-        }
-        if (fontRegular_) ImGui::PopFont();
-        ImGui::EndPopup();
-    }
-    ImGui::PopStyleColor(5);
-    ImGui::PopStyleVar(3);
 }
 
 void LauncherView::RenderBanner(const ImVec2& p0, const ImVec2& p1) noexcept

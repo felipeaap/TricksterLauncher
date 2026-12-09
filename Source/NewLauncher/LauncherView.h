@@ -28,7 +28,7 @@ enum class FlatButtonKind
     Primary,    ///< Filled accent (main call to action)
     Secondary,  ///< White with border
     Ghost,      ///< Text only, soft fill on hover
-    Chrome      ///< Window chrome (minimize, language)
+    Chrome      ///< Window chrome (minimize)
 };
 
 struct LauncherViewEvents

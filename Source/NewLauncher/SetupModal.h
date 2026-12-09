@@ -8,8 +8,8 @@
 #include "imgui.h"
 #include "GameSettings.h"
 
-/// "Options" dialog: edits the game's registry settings (HKCU\SOFTWARE\Ntreev\Trickster_NT\Setup)
-/// and the launcher language. Drawn with the same theme:: tokens as LauncherView.
+/// "Options" dialog: edits the game's registry settings (HKCU\SOFTWARE\Ntreev\Trickster_NT\Setup).
+/// Drawn with the same theme:: tokens as LauncherView.
 class SetupModal
 {
 public:
@@ -54,10 +54,9 @@ private:
     void RenderVideoTab(const ImVec2& origin, float width, const Fonts& fonts) noexcept;
     void RenderAudioTab(const ImVec2& origin, float width, const Fonts& fonts) noexcept;
     void RenderGraphicsTab(const ImVec2& origin, float width, const Fonts& fonts) noexcept;
-    void RenderLanguageTab(const ImVec2& origin, float width, const Fonts& fonts) noexcept;
 
     bool isOpen_ = false;
-    int activeTab_ = 0; // 0: Video & Display, 1: Audio, 2: Graphics & Capture, 3: Language
+    int activeTab_ = 0; // 0: Video & Display, 1: Audio, 2: Graphics & Capture
     GameConfig pendingConfig_;
     std::unordered_map<std::string, float> anim_;
 };
