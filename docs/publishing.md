@@ -1,0 +1,108 @@
+# Publicando updates
+
+Como publicar uma atualização do jogo ou do launcher em produção.
+
+A pasta `patch` do servidor (`C:\www\version\patch`) é a fonte única: os dois launchers leem dela.
+
+- **Launcher antigo:** lê o `files.xml`, que é gerado pelo `run.bat`.
+- **Launcher novo (este repositório):** lê o `manifest.json` assinado, em `C:\www\version\v2`, servido em `https://l.tricksterclassic.com/v2`.
+
+O script `C:\TricksterCDN\publish-production.ps1` roda na máquina que guarda a chave de produção. Ele:
+
+1. espelha `patch` → `v2` no servidor (`robocopy /MIR`), preservando o `Splash.exe`, o `manifest.json` e o `maintenance.txt` da `v2`;
+2. calcula o SHA-256 de cada arquivo no servidor;
+3. compara com o manifest publicado e, se algo mudou, assina localmente uma versão nova (versão atual + 1). A chave privada nunca sai da máquina;
+4. publica o `manifest.json` por último, como troca atômica.
+
+Parâmetros:
+
+| Parâmetro | Efeito |
+|---|---|
+| *(nenhum)* | Publica os arquivos do jogo. |
+| `-DryRun` | Só lista o que mudaria e não altera nada no servidor. |
+| `-Launcher <exe>` | Publica também um `Splash.exe` novo (auto-atualização dos jogadores). |
+
+O endereço do servidor, o usuário SSH e o caminho das chaves são os valores padrão dos parâmetros do script.
+
+---
+
+## 1. Update do jogo (arquivos do cliente)
+
+1. **No servidor (administrador):** copie os arquivos novos para `C:\www\version\patch` e rode o `C:\www\version\run.bat`. Isso atualiza o `files.xml`, ou seja, os jogadores do launcher antigo.
+2. **Na máquina de publicação, simulação:**
+   ```powershell
+   C:\TricksterCDN\publish-production.ps1 -DryRun
+   ```
+   Confira se a lista de arquivos alterados e removidos bate com o patch.
+3. **Publicação:**
+   ```powershell
+   C:\TricksterCDN\publish-production.ps1
+   ```
+4. **Conferência (opcional):** abra `https://l.tricksterclassic.com/v2/manifest.json` e veja se o campo `version` subiu.
+
+**O que o jogador vê:**
+- Na próxima vez que abrir o launcher ou clicar em Play, a versão nova é detectada e só os arquivos alterados são baixados.
+- O Play fica bloqueado até todos os arquivos estarem presentes e com o hash conferido.
+
+**Cloudflare:** não precisa limpar cache. Cada arquivo é baixado com `?h=<hash>`, então cada versão tem sua própria URL. A lista de URLs que o script imprime no fim só serve como referência.
+
+## 2. Update do launcher (`Splash.exe`)
+
+1. A mudança entra por PR. O CI (**Windows Build & Test**) precisa passar antes do merge.
+2. Compile o Release a partir do `main` atualizado e rode os testes:
+   ```powershell
+   msbuild "Trickster Launcher.sln" /p:Configuration=Release /p:Platform=x86
+   Output\Tests\TricksterLauncherTests.exe
+   ```
+3. Teste a auto-atualização no CDN local (`C:\TricksterCDN`):
+   - suba o servidor com `start-cdn.ps1`;
+   - publique o exe com `publish-manifest.ps1`, que usa a chave de **teste**;
+   - abra um `Splash.exe` antigo em `C:\TricksterCDN\client` e confirme que ele se troca pelo novo e reabre.
+4. Envie o exe ao **VirusTotal** e só siga se não houver detecções relevantes (veja [antivirus.md](antivirus.md)).
+5. Publique:
+   ```powershell
+   C:\TricksterCDN\publish-production.ps1 -Launcher <caminho do Splash.exe>
+   ```
+   O `-DryRun` também aceita `-Launcher`.
+6. **Launcher antigo:** no servidor, faça backup do `C:\www\version\patch\Splash.exe`, troque-o pelo exe novo e rode o `run.bat`. Assim quem ainda usa o launcher antigo também recebe o novo.
+
+O launcher em execução baixa o exe novo, confere o hash que está no manifest assinado, troca o próprio arquivo e reabre sozinho.
+
+## 3. Manutenção
+
+O arquivo `C:\www\version\v2\maintenance.txt` controla o modo de manutenção do launcher novo:
+
+- `true`: mostra "Maintenance" e bloqueia o Play.
+- `false`: libera o Play.
+
+O script de publicação não altera esse arquivo. O launcher antigo tem um controle próprio, separado deste.
+
+## 4. Rollback
+
+Não existe "voltar versão": a versão do manifest só sobe. Para desfazer:
+
+- **Arquivos do jogo:** restaure os arquivos antigos em `patch`, rode o `run.bat` e publique de novo. Sai uma versão nova com o conteúdo antigo.
+- **Launcher:** publique o exe anterior com `-Launcher <exe anterior>`. Guarde sempre o exe de cada release (por exemplo, em `C:\TricksterCDN\release\`).
+
+## 5. Quando um jogador não consegue conectar
+
+O launcher explica a falha na própria tela e tenta de novo sozinho: em 10 s, 20 s e 40 s, depois a cada 60 s. Também há um botão **Retry now**. O motivo técnico aparece ao passar o mouse sobre a dica e fica gravado em `LauncherData\logs\launcher_error.log`, em linhas `[net:...]`:
+
+| Linha no log | Causa provável | O que o jogador faz |
+|---|---|---|
+| `[net:network] ... DNS lookup failed` | O provedor ou o DNS não resolve o domínio | Trocar o DNS (1.1.1.1 / 8.8.8.8) ou testar outra rede |
+| `[net:network] ... connection refused, blocked or dropped` / `timed out` | Firewall, antivírus, VPN ou rede ruim | Liberar o `Splash.exe` no firewall e no antivírus, testar sem VPN |
+| `[net:certificate] ...` | Data e hora erradas, ou antivírus inspecionando HTTPS | Acertar o relógio, desligar a inspeção de HTTPS do antivírus |
+| `[net:http] ... HTTP 403` / `429` | O Cloudflare bloqueou o IP do jogador | Testar sem VPN e conferir as regras de segurança do Cloudflare |
+| `[net:http] ... HTTP 5xx` | O servidor ou o Cloudflare está com problema | Conferir o VPS |
+
+Um certificado só é aceito se o OpenSSL o validar. Se o OpenSSL recusar, o launcher pede uma segunda opinião ao próprio Windows, que sabe baixar certificados raiz que faltam no PC. O nome do servidor é sempre conferido.
+
+**Servidor reserva:** `CdnBackups`, em `Source/NewLauncher/ProductionConfig.h`, lista endereços tentados em ordem quando o principal falha (por exemplo, um subdomínio fora do Cloudflare). Hoje a lista está vazia. Um endereço reserva precisa servir exatamente os mesmos arquivos da `v2`. A assinatura do manifest e o hash de cada arquivo tornam qualquer espelho seguro. Também dá para configurar um reserva por instalação, com `cdn_backups` no `config.json`.
+
+## 6. Cuidados
+
+- **Só publique com o patch completo.** O script espelha o estado atual da pasta `patch`, inclusive um patch pela metade. Arquivos apagados do `patch` também são apagados da `v2`.
+- **Janela curta durante a publicação.** Enquanto os arquivos são copiados, o manifest antigo continua no ar. Um jogador que baixe exatamente nesse momento pode ter um arquivo recusado pelo hash. O launcher tenta de novo e resolve depois que o manifest novo entra. Para patches grandes, use o modo de manutenção.
+- **A chave de produção (`C:\TricksterKeys\production\private_key.pem`) é insubstituível.** Os launchers só aceitam manifests assinados por ela. Se ela for perdida, não há como publicar updates sem distribuir um launcher novo manualmente. Mantenha uma cópia offline (pendrive ou cofre de senhas). Ela **nunca** deve ir para o servidor nem para este repositório.
+- **Nunca use a chave de teste (`C:\TricksterCDN\keys`) em produção.**

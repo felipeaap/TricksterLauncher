@@ -57,6 +57,8 @@ To update client files on the CDN/Patch Server, place game update files inside t
 .\FileListGen.exe
 ```
 
+For the production release process (game patches and launcher updates), see [docs/publishing.md](docs/publishing.md).
+
 ---
 
 ## ⚙️ Client Configuration (`LauncherData/config.json`)
