@@ -31,6 +31,7 @@
     <ClCompile Include="LauncherApplication.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="LauncherPresenter.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="Logger.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
+    <ClCompile Include="NetDiagnostics.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="LauncherState.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="LauncherUpdater.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
     <ClCompile Include="LauncherView.cpp"><Filter>Arquivos de Origem</Filter></ClCompile>
@@ -69,6 +70,7 @@
     <ClInclude Include="LauncherApplication.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="LauncherPresenter.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="Logger.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
+    <ClInclude Include="NetDiagnostics.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="LauncherState.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="LauncherUpdater.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>
     <ClInclude Include="LauncherView.h"><Filter>Arquivos de Cabeçalho</Filter></ClInclude>

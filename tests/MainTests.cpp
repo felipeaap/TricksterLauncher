@@ -16,6 +16,7 @@ void RunManifestManagerTests();
 void RunUpdateInstallerTests();
 void RunAccountStoreTests();
 void RunPreflightTests();
+void RunNetworkResilienceTests();
 int RunPreflightBench(const std::wstring& clientDir, int runs);
 
 int wmain(int argc, wchar_t** argv)
@@ -48,9 +49,10 @@ int wmain(int argc, wchar_t** argv)
         RunUpdateInstallerTests();
         RunAccountStoreTests();
         RunPreflightTests();
+        RunNetworkResilienceTests();
 
         std::cout << "========================================" << std::endl;
-        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (13/13 suites)" << std::endl;
+        std::cout << " ALL TESTS PASSED SUCCESSFULLY! (14/14 suites)" << std::endl;
         std::cout << "========================================" << std::endl;
         return 0;
     }

@@ -47,6 +47,7 @@ struct LauncherViewEvents
     std::function<void()> onPauseClicked;
     std::function<void()> onResumeClicked;
     std::function<void()> onCancelClicked;
+    std::function<void()> onRetryClicked;   ///< Retry a failed update check right away.
 };
 
 class LauncherView

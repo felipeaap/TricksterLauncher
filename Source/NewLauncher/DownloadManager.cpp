@@ -23,6 +23,9 @@
 #include "DownloadTelemetry.h"
 #include "Integrity.h"
 #include "SslUtils.h"
+#include "NetDiagnostics.h"
+#include <type_traits>
+#include <ws2tcpip.h>
 
 namespace
 {
@@ -169,14 +172,73 @@ long long CalculateBackoffWithJitter(int baseDelayMs, int attempt)
     return dist(rng);
 }
 
+/// "Could not establish connection" says nothing about why: tell a name that does
+/// not resolve (DNS / blocked domain) apart from a host that refuses or drops us.
+std::string DescribeConnectFailure(const std::string& host)
+{
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* result = nullptr;
+    const int rc = getaddrinfo(host.c_str(), nullptr, &hints, &result);
+    if (result)
+        freeaddrinfo(result);
+    if (rc != 0)
+        return " (DNS lookup failed, error " + std::to_string(rc) + ")";
+    return " (name resolved; connection refused, blocked or dropped)";
+}
+
+/// Logs and classifies a failed metadata request (manifest, maintenance flag...).
 template <typename Client>
-bool FetchImpl(Client& client, const std::string& path, std::string& outBody, int timeoutSeconds)
+net_diag::Failure RecordFetchFailure(Client& client, const httplib::Result& response,
+                                     const std::string& host, const std::string& path)
+{
+    if (response)
+    {
+        const int status = response->status;
+        net_diag::Record(net_diag::Failure::Http, host, path, "HTTP " + std::to_string(status), status);
+        return net_diag::Failure::Http;
+    }
+
+    const httplib::Error error = response.error();
+    std::string detail = httplib::to_string(error);
+    net_diag::Failure kind = net_diag::Failure::Network;
+    if constexpr (std::is_same_v<Client, httplib::SSLClient>)
+    {
+        if (error == httplib::Error::SSLServerVerification ||
+            error == httplib::Error::SSLServerHostnameVerification ||
+            error == httplib::Error::SSLLoadingCerts)
+        {
+            kind = net_diag::Failure::Certificate;
+            const long verifyResult = client.get_openssl_verify_result();
+            if (verifyResult != X509_V_OK)
+                detail += std::string(": ") + X509_verify_cert_error_string(verifyResult);
+            const std::string& windows = ssl_utils::LastWindowsVerifyError();
+            if (!windows.empty())
+                detail += "; Windows: " + windows;
+        }
+    }
+    if (error == httplib::Error::Connection)
+        detail += DescribeConnectFailure(host);
+    net_diag::Record(kind, host, path, detail);
+    return kind;
+}
+
+template <typename Client>
+bool FetchImpl(Client& client, const std::string& path, std::string& outBody, int timeoutSeconds,
+               const std::string& host = {}, net_diag::Failure* failure = nullptr, int* httpStatus = nullptr)
 {
     ConfigureClient(client, timeoutSeconds);
 
     const auto response = client.Get(path.c_str());
     if (!response || response->status != 200)
     {
+        if (!host.empty())
+        {
+            const auto kind = RecordFetchFailure(client, response, host, path);
+            if (failure) *failure = kind;
+            if (httpStatus) *httpStatus = response ? response->status : 0;
+        }
         outBody.clear();
         return false;
     }
@@ -188,9 +250,21 @@ bool FetchImpl(Client& client, const std::string& path, std::string& outBody, in
 template <typename Client>
 DownloadManager::FetchStatus FetchIfChangedImpl(Client& client, const std::string& path,
                                                DownloadManager::Validators& validators,
-                                               std::string& outBody, int timeoutSeconds)
+                                               std::string& outBody, int timeoutSeconds,
+                                               const std::string& host = {},
+                                               net_diag::Failure* failure = nullptr, int* httpStatus = nullptr)
 {
     ConfigureClient(client, timeoutSeconds);
+    auto fail = [&](const httplib::Result& result)
+    {
+        if (!host.empty())
+        {
+            const auto kind = RecordFetchFailure(client, result, host, path);
+            if (failure) *failure = kind;
+            if (httpStatus) *httpStatus = result ? result->status : 0;
+        }
+        return DownloadManager::FetchStatus::Failed;
+    };
 
     httplib::Headers headers;
     const bool conditional = !validators.Empty();
@@ -206,20 +280,20 @@ DownloadManager::FetchStatus FetchIfChangedImpl(Client& client, const std::strin
     const auto response = client.Get(path.c_str(), headers);
     outBody.clear();
     if (!response)
-        return DownloadManager::FetchStatus::Failed;
+        return fail(response);
     if (response->status == 304 && conditional)
         return DownloadManager::FetchStatus::NotModified;
     if (conditional && response->status > 300 && response->status < 400)
     {
         // A real redirect: fetch it plainly (redirects followed), fresh validators.
         DownloadManager::Validators fresh;
-        const auto status = FetchIfChangedImpl(client, path, fresh, outBody, timeoutSeconds);
+        const auto status = FetchIfChangedImpl(client, path, fresh, outBody, timeoutSeconds, host, failure, httpStatus);
         if (status == DownloadManager::FetchStatus::Fetched)
             validators = fresh;
         return status;
     }
     if (response->status != 200)
-        return DownloadManager::FetchStatus::Failed;
+        return fail(response);
 
     outBody = response->body;
     validators.etag = response->get_header_value("ETag");
@@ -1140,39 +1214,69 @@ std::string DownloadManager::CombinePath(const std::string& path) const
     return EncodeUriPath(combined);
 }
 
+namespace
+{
+/// Metadata requests (manifest, maintenance flag, launcher hash) are small but gate
+/// everything else: try a few times on transient failures before giving up on a host.
+constexpr int kMetadataAttempts = 3;
+
+int MetadataTimeoutSeconds(const DownloadManager::Options& options)
+{
+    // Long enough for a TLS handshake on a slow, lossy or far-away connection.
+    const int configured = options.connectionTimeoutSeconds;
+    return configured <= 0 ? 8 : (std::min)(configured, 8);
+}
+
+template <typename Attempt>
+auto WithMetadataRetries(int retryDelayMs, Attempt attempt)
+{
+    for (int i = 1;; ++i)
+    {
+        net_diag::Failure failure = net_diag::Failure::None;
+        int httpStatus = 0;
+        auto result = attempt(failure, httpStatus);
+        if (failure == net_diag::Failure::None || i >= kMetadataAttempts ||
+            !net_diag::IsTransient(failure, httpStatus))
+            return result;
+        const int delay = (std::max)(250, retryDelayMs / 2) * i;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+    }
+}
+}
+
 bool DownloadManager::Fetch(const std::string& path, std::string& outBody) const
 {
     const std::string fullPath = CombinePath(path);
-    const int timeout = (options_.connectionTimeoutSeconds > 0 && options_.connectionTimeoutSeconds < 4)
-        ? options_.connectionTimeoutSeconds
-        : 4;
+    const int timeout = MetadataTimeoutSeconds(options_);
 
-    if (useSsl_)
+    return WithMetadataRetries(options_.retryDelayMilliseconds, [&](net_diag::Failure& failure, int& httpStatus)
     {
-        httplib::SSLClient client(cleanHost_, port_);
-        return FetchImpl(client, fullPath, outBody, timeout);
-    }
-
-    httplib::Client client(cleanHost_, port_);
-    return FetchImpl(client, fullPath, outBody, timeout);
+        if (useSsl_)
+        {
+            httplib::SSLClient client(cleanHost_, port_);
+            return FetchImpl(client, fullPath, outBody, timeout, cleanHost_, &failure, &httpStatus);
+        }
+        httplib::Client client(cleanHost_, port_);
+        return FetchImpl(client, fullPath, outBody, timeout, cleanHost_, &failure, &httpStatus);
+    });
 }
 
 DownloadManager::FetchStatus DownloadManager::FetchIfChanged(const std::string& path, Validators& validators,
                                                              std::string& outBody) const
 {
     const std::string fullPath = CombinePath(path);
-    const int timeout = (options_.connectionTimeoutSeconds > 0 && options_.connectionTimeoutSeconds < 4)
-        ? options_.connectionTimeoutSeconds
-        : 4;
+    const int timeout = MetadataTimeoutSeconds(options_);
 
-    if (useSsl_)
+    return WithMetadataRetries(options_.retryDelayMilliseconds, [&](net_diag::Failure& failure, int& httpStatus)
     {
-        httplib::SSLClient client(cleanHost_, port_);
-        return FetchIfChangedImpl(client, fullPath, validators, outBody, timeout);
-    }
-
-    httplib::Client client(cleanHost_, port_);
-    return FetchIfChangedImpl(client, fullPath, validators, outBody, timeout);
+        if (useSsl_)
+        {
+            httplib::SSLClient client(cleanHost_, port_);
+            return FetchIfChangedImpl(client, fullPath, validators, outBody, timeout, cleanHost_, &failure, &httpStatus);
+        }
+        httplib::Client client(cleanHost_, port_);
+        return FetchIfChangedImpl(client, fullPath, validators, outBody, timeout, cleanHost_, &failure, &httpStatus);
+    });
 }
 
 std::string DownloadManager::Get(const std::string& path) const

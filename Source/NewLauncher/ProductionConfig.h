@@ -11,6 +11,10 @@ namespace config::production
     inline constexpr wchar_t WindowTitle[]  = L"Trickster Classic Origin";
     inline constexpr char    SubTitle[]     = "Launcher";
     inline constexpr char    Cdn[]          = "l.tricksterclassic.com/v2";
+    // Mirrors tried, in order, when Cdn cannot be reached (for example a host that
+    // is not behind Cloudflare). They must serve the same files as Cdn; the signed
+    // manifest and the per-file hashes make any mirror safe. Empty entries are ignored.
+    inline constexpr const char* CdnBackups[] = { "" };
     inline constexpr bool    UseSsl         = true;
     inline constexpr char    AuthEndpoint[] = "https://tricksterclassic.com/endpoints/launcher_auth.php";
     inline constexpr char    GameExec[]     = "trickster.bin";
