@@ -14,7 +14,7 @@ namespace config
     std::wstring WindowTitle            = production::WindowTitle;
     std::string SubTitle                = production::SubTitle;
     std::string LauncherCDN             = production::Cdn;
-    std::vector<std::string> LauncherCDNBackups = {};
+    std::vector<std::string> LauncherCDNBackups(std::begin(production::CdnBackups), std::end(production::CdnBackups));
     std::string GameExecName            = production::GameExec;
     bool IsCDNUsingSSL                  = production::UseSsl;
     std::string AuthEndpointURL         = production::AuthEndpoint;

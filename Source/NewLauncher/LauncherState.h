@@ -28,6 +28,9 @@ struct LauncherViewState
     float fileProgress = 0.0f;
     float totalProgress = 0.0f;
     std::string fileString;
+    std::string statusHint;       ///< What the player can check after a failure (empty = none).
+    std::string statusDetail;     ///< Technical cause of that failure (tooltip / support).
+    bool canRetryNow = false;     ///< Show "Retry now": the update check failed and will retry.
     std::string speedString;
     bool isGameEnabled = false;
     bool isCheckEnabled = false;
@@ -70,6 +73,11 @@ namespace LauncherState
 
     /// Human-readable current file name displayed on the splash screen.
     extern std::string fileString;
+
+    /// Hint and technical detail shown under the status after a failure (fileStringMutex).
+    extern std::string statusHint;
+    extern std::string statusDetail;
+    extern std::atomic<bool> canRetryNow;
 
     /// Protects speedString.
     extern std::mutex speedStringMutex;
@@ -117,6 +125,8 @@ namespace LauncherState
     /// Convenience helpers
     void SetProgress(float fileProg, float totalProg);
     void SetStatus(const std::string& status);
+    /// Sets (or, with empty strings, clears) the failure hint and its technical detail.
+    void SetStatusHint(const std::string& hint, const std::string& detail);
     void SetSpeed(const std::string& speed);
     void SetButtons(bool game, bool check, bool option);
     void SetMaintenance(bool maintenance);

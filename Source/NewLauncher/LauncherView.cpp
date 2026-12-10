@@ -1549,6 +1549,33 @@ void LauncherView::RenderProgressCard(
         dl->AddText(ImVec2(x0, floorf(rowY + (32.0f - ds.y) * 0.5f)), theme::TextMuted, detail.c_str());
         if (fontCaption_) ImGui::PopFont();
     }
+    else if (!state.isDownloading && !state.statusHint.empty())
+    {
+        // After a failure: what the player can check, with the technical cause on hover.
+        const float retryW = 104.0f;
+        const float hintW = innerW - (state.canRetryNow ? retryW + 12.0f : 0.0f);
+        ImFont* font = fontCaption_ ? fontCaption_ : ImGui::GetFont();
+        const float fontSize = fontCaption_ ? fontCaption_->FontSize : ImGui::GetFontSize();
+        const ImVec2 hs = font->CalcTextSizeA(fontSize, FLT_MAX, hintW, state.statusHint.c_str());
+        const float hy = floorf(rowY + (32.0f - (std::min)(hs.y, 32.0f)) * 0.5f);
+        dl->PushClipRect(ImVec2(x0, rowY - 4.0f), ImVec2(x0 + hintW, rowY + 36.0f), true);
+        dl->AddText(font, fontSize, ImVec2(x0, hy), theme::TextMuted, state.statusHint.c_str(), nullptr, hintW);
+        dl->PopClipRect();
+        if (!state.statusDetail.empty() && !modalActive &&
+            ImGui::IsMouseHoveringRect(ImVec2(x0, rowY - 4.0f), ImVec2(x0 + hintW, rowY + 36.0f)))
+            ImGui::SetTooltip("%s", state.statusDetail.c_str());
+
+        if (state.canRetryNow)
+        {
+            const std::string retryLabel = lang::GetString("launcher_retry_now");
+            if (FlatButton("##btn_retry_now", retryLabel.c_str(), ImVec2(x1 - retryW, rowY), ImVec2(retryW, 32.0f),
+                           FlatButtonKind::Secondary, modalActive, fontLabel_))
+            {
+                if (events.onRetryClicked)
+                    events.onRetryClicked();
+            }
+        }
+    }
     else if (!state.isDownloading && state.isGameEnabled && state.verifiedVersion > 0)
     {
         // "Client verified" seal: shown only after the latest signed manifest was checked.

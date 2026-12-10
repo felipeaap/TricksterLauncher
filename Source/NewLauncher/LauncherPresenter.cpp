@@ -1,4 +1,5 @@
 #include "LauncherPresenter.h"
+#include "NetDiagnostics.h"
 
 #include <algorithm>
 #include <chrono>
@@ -124,6 +125,7 @@ void LauncherPresenter::Update() noexcept
         CheckUpdatesAsync(false);
     }
     PollForNewVersion();
+    TickCheckRetry();
 
     if (isWorkerDone_.load(std::memory_order_acquire))
     {
@@ -226,6 +228,7 @@ LauncherViewEvents LauncherPresenter::CreateViewEvents() noexcept
     events.onPauseClicked = [this]() { OnPause(); };
     events.onResumeClicked = [this]() { OnResume(); };
     events.onCancelClicked = [this]() { OnCancelDownload(); };
+    events.onRetryClicked = [this]() { OnRetryNow(); };
     return events;
 }
 
@@ -312,6 +315,7 @@ void LauncherPresenter::OnConnect(
     isRunning_.store(true, std::memory_order_release);
     LauncherState::SetAuthenticating(true);
     LauncherState::SetAuthError("");
+    LauncherState::SetStatusHint("", "");
 
     workerThread_ = std::thread([this, account, password, saveAccount, savePassword, multiClient]() mutable
     {
@@ -344,6 +348,8 @@ void LauncherPresenter::OnConnect(
                     // Nothing about the latest version is known: say so, and drop the seal.
                     message = lang::GetString("launcher_preflight_offline");
                     LauncherState::SetServerStatus(ServerStatus::Offline);
+                    if (const auto report = net_diag::Last(); report.kind != net_diag::Failure::None)
+                        LauncherState::SetStatusHint(lang::GetString(net_diag::HintKey(report)), net_diag::Describe(report));
                     LauncherState::verifiedVersion.store(0, std::memory_order_relaxed);
                     break;
                 }
@@ -436,6 +442,7 @@ LauncherPresenter::Preflight LauncherPresenter::CheckLatestBeforeLaunch()
     wchar_t exePath[MAX_PATH]{};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
 
+    net_diag::Reset();
     const preflight::Outcome outcome = preflight::Run(
         [this](const std::string& path, std::string& body) { return FetchFromCDN(path, body); },
         std::filesystem::path(exePath));
@@ -506,8 +513,88 @@ void LauncherPresenter::OnCheckFiles() noexcept
     {
         return;
     }
+    checkRetryAtMs_.store(0, std::memory_order_release);
     LauncherState::SetButtons(false, false, false);
     CheckUpdatesAsync(true);
+}
+
+void LauncherPresenter::OnRetryNow() noexcept
+{
+    if (isRunning_.load(std::memory_order_acquire))
+        return;
+    checkRetryAtMs_.store(0, std::memory_order_release);
+    LauncherState::SetButtons(false, false, false);
+    CheckUpdatesAsync(false);
+}
+
+namespace
+{
+long long SteadyNowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::string WithSeconds(std::string text, int seconds)
+{
+    const auto pos = text.find("{s}");
+    if (pos != std::string::npos)
+        text.replace(pos, 3, std::to_string(seconds));
+    return text;
+}
+}
+
+void LauncherPresenter::ScheduleCheckRetry()
+{
+    const net_diag::Report report = net_diag::Last();
+    const bool unreachable = report.kind != net_diag::Failure::None;
+    const int failures = checkFailures_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    // 10s, 20s, 40s, then every 60s: quick recovery from a blip, no hammering when offline.
+    const int delaySeconds = (std::min)(60, 10 << (std::min)(failures - 1, 3));
+    // Offline for hours must not fill the log: the first few failures, then every 10th.
+    const bool logIt = failures <= 3 || failures % 10 == 0;
+
+    if (unreachable)
+    {
+        LauncherState::SetStatusHint(lang::GetString(net_diag::HintKey(report)), net_diag::Describe(report));
+        if (logIt)
+            Logger::LogError("Update check failed (" + std::to_string(failures) + " in a row): " +
+                         net_diag::Describe(report) + "; retrying in " + std::to_string(delaySeconds) + "s.");
+    }
+    else
+    {
+        // A manifest arrived but was rejected (signature, format): usually a publish in progress.
+        LauncherState::SetStatusHint(lang::GetString("launcher_net_hint_server"), "manifest missing or invalid");
+        if (logIt)
+            Logger::LogError("Update check failed: manifest missing or invalid; retrying in " +
+                         std::to_string(delaySeconds) + "s.");
+    }
+    checkRetryUnreachable_.store(unreachable, std::memory_order_release);
+    LauncherState::canRetryNow.store(true, std::memory_order_relaxed);
+    checkRetryAtMs_.store(SteadyNowMs() + delaySeconds * 1000LL, std::memory_order_release);
+    LauncherState::SetStatus(WithSeconds(lang::GetString(unreachable ? "launcher_net_retry_in" : "launcher_check_retry_in"),
+                                         delaySeconds));
+}
+
+void LauncherPresenter::TickCheckRetry()
+{
+    const long long due = checkRetryAtMs_.load(std::memory_order_acquire);
+    if (due == 0 || isRunning_.load(std::memory_order_acquire))
+        return;
+
+    const long long remainingMs = due - SteadyNowMs();
+    if (remainingMs > 0)
+    {
+        const int seconds = static_cast<int>((remainingMs + 999) / 1000);
+        LauncherState::SetStatus(WithSeconds(
+            lang::GetString(checkRetryUnreachable_.load(std::memory_order_acquire) ? "launcher_net_retry_in"
+                                                                                   : "launcher_check_retry_in"),
+            seconds));
+        return;
+    }
+
+    checkRetryAtMs_.store(0, std::memory_order_release);
+    CheckUpdatesAsync(false);
 }
 
 void LauncherPresenter::OnPause() noexcept
@@ -678,6 +765,10 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
     isWorkerDone_.store(false, std::memory_order_release);
     isRunning_.store(true, std::memory_order_release);
     LauncherState::verifiedVersion.store(0, std::memory_order_relaxed); // badge only after this check passes
+    checkRetryAtMs_.store(0, std::memory_order_release);
+    LauncherState::canRetryNow.store(false, std::memory_order_relaxed);
+    LauncherState::SetStatusHint("", "");
+    net_diag::Reset();
     cancelRequested_.store(false, std::memory_order_release);
     pauseRequested_.store(false, std::memory_order_release);
     downloadCancelled_.store(false, std::memory_order_release);
@@ -703,7 +794,8 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
 
             auto futureLauncher = std::async(std::launch::async, [this]() {
                 std::string body;
-                const bool fetched = FetchFromCDN("/launcher.txt", body);
+                // launcher.txt is the unsigned legacy hash: only read when signatures are off.
+                const bool fetched = !config::ManifestRequireSignature && FetchFromCDN("/launcher.txt", body);
                 return std::make_pair(fetched, std::move(body));
             });
 
@@ -800,9 +892,7 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
             // No valid signed manifest means nothing was verified: never unlock Play.
             if (fileList_.empty())
             {
-                Logger::LogError("CheckUpdatesAsync: manifest missing or invalid; Play stays locked.");
-                std::lock_guard<std::mutex> lock(LauncherState::fileStringMutex);
-                LauncherState::fileString = lang::GetString("launcher_update_check_fail");
+                ScheduleCheckRetry(); // logs why; Play stays locked
                 isWorkerDone_.store(false, std::memory_order_release);
                 isRunning_.store(false, std::memory_order_release);
                 return;
@@ -839,6 +929,7 @@ void LauncherPresenter::CheckUpdatesAsync(bool isFullCheck)
                 nextVersionPoll_ = std::chrono::steady_clock::now() + std::chrono::minutes(5);
                 LauncherState::SetAuthError(""); // drop a "new version, updating..." notice
             }
+            checkFailures_.store(0, std::memory_order_release);
             isWorkerDone_.store(success, std::memory_order_release);
             isRunning_.store(false, std::memory_order_release);
         }

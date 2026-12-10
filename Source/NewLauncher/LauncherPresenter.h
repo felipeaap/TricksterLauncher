@@ -48,6 +48,7 @@ public:
     void OnPause() noexcept;
     void OnResume() noexcept;
     void OnCancelDownload() noexcept;
+    void OnRetryNow() noexcept;
 
 private:
     std::vector<std::string> GetEndpoints() const;
@@ -70,6 +71,10 @@ private:
     Preflight CheckLatestBeforeLaunch();
     /// Background poll (every few minutes while idle) for a newly published manifest.
     void PollForNewVersion();
+    /// The update check could not load a valid manifest: explain why and retry later.
+    void ScheduleCheckRetry();
+    /// Counts down a scheduled retry on the UI thread and starts it when due.
+    void TickCheckRetry();
 
     std::thread workerThread_;
     std::atomic<bool> isWorkerDone_{ false };
@@ -90,6 +95,10 @@ private:
     std::atomic<size_t> installedManifestDigest_{ 0 }; ///< std::hash of the manifest last installed.
     std::future<size_t> versionPoll_;
     std::chrono::steady_clock::time_point nextVersionPoll_{};
+
+    std::atomic<long long> checkRetryAtMs_{ 0 };  ///< steady_clock ms of the next automatic retry (0 = none).
+    std::atomic<int> checkFailures_{ 0 };         ///< Failed update checks in a row (backoff).
+    std::atomic<bool> checkRetryUnreachable_{ false }; ///< The scheduled retry follows a network failure.
 
     int localVersion_ = 0;
     int currentVersion_ = 0;

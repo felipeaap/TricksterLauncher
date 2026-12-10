@@ -6,6 +6,9 @@ namespace LauncherState
     std::atomic<float> totalProgress{ 0.0f };
     std::mutex fileStringMutex;
     std::string fileString;
+    std::string statusHint;
+    std::string statusDetail;
+    std::atomic<bool> canRetryNow{ false };
     std::mutex speedStringMutex;
     std::string speedString;
 
@@ -69,7 +72,10 @@ namespace LauncherState
         {
             std::lock_guard<std::mutex> lock(fileStringMutex);
             state.fileString = fileString;
+            state.statusHint = statusHint;
+            state.statusDetail = statusDetail;
         }
+        state.canRetryNow = canRetryNow.load(std::memory_order_relaxed);
 
         {
             std::lock_guard<std::mutex> lock(speedStringMutex);
@@ -120,6 +126,13 @@ namespace LauncherState
     {
         std::lock_guard<std::mutex> lock(fileStringMutex);
         fileString = status;
+    }
+
+    void SetStatusHint(const std::string& hint, const std::string& detail)
+    {
+        std::lock_guard<std::mutex> lock(fileStringMutex);
+        statusHint = hint;
+        statusDetail = detail;
     }
 
     void SetSpeed(const std::string& speed)
