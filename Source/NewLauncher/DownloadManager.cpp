@@ -570,7 +570,8 @@ bool DownloadRange(Client& client,
                    const std::chrono::steady_clock::time_point& overallStart,
                    int timeoutSeconds,
                    int readTimeoutSeconds,
-                   const DownloadManager::CancelCallback& cancelCheck = {})
+                   const DownloadManager::CancelCallback& cancelCheck = {},
+                   std::atomic<bool>* rangeIgnored = nullptr)
 {
     if (start > end)
         return true;
@@ -598,6 +599,16 @@ bool DownloadRange(Client& client,
     auto lastCallbackTime = std::chrono::steady_clock::now();
 
     const auto response = client.Get(remotePath.c_str(), headers,
+        [&](const httplib::Response& res)
+        {
+            // A 200 to a Range request is the whole file: the server (or a CDN
+            // that compresses the type, like Cloudflare with text/plain) does not
+            // serve ranges for it. Retrying cannot change that, so say so and stop
+            // before the body is transferred.
+            if (res.status == 200 && rangeIgnored)
+                rangeIgnored->store(true, std::memory_order_relaxed);
+            return res.status == 206;
+        },
         [&](const char* data, size_t length)
         {
             if (cancelCheck && cancelCheck())
@@ -910,7 +921,8 @@ bool DownloadMulti(const std::string& host,
                    const DownloadManager::ErrorCallback& errorCallback,
                    const std::string& expectedHash,
                    const DownloadManager::Options& options,
-                   const DownloadManager::CancelCallback& cancelCheck = {})
+                   const DownloadManager::CancelCallback& cancelCheck = {},
+                   bool* outRangeUnsupported = nullptr)
 {
     if (totalSize <= 0 || options.maxConnections < 2)
         return false;
@@ -968,6 +980,7 @@ bool DownloadMulti(const std::string& host,
     const auto overallStart = std::chrono::steady_clock::now();
     std::atomic<size_t> nextSegment{ 0 };
     std::atomic<bool> failed{ false };
+    std::atomic<bool> rangeIgnored{ false };
 
     const auto aggregateProgress = [&]() -> long long
     {
@@ -1034,6 +1047,11 @@ bool DownloadMulti(const std::string& host,
 
             segmentProgresses[index].store(0, std::memory_order_relaxed);
 
+            // No point retrying ranges the server will not serve: give up on
+            // segments at once and let the caller use one plain stream.
+            if (rangeIgnored.load(std::memory_order_relaxed) || failed.load(std::memory_order_relaxed))
+                return false;
+
             if (attempt < options.maxRetries && options.retryDelayMilliseconds > 0)
             {
                 const long long backoffMs = CalculateBackoffWithJitter(options.retryDelayMilliseconds, attempt);
@@ -1078,14 +1096,14 @@ bool DownloadMulti(const std::string& host,
                     return DownloadRange(*sslClient, remotePath, partPath,
                                          start, end, segProg, progCb, spdCb,
                                          overallStart, options.connectionTimeoutSeconds,
-                                         options.readTimeoutSeconds, cancelCheck);
+                                         options.readTimeoutSeconds, cancelCheck, &rangeIgnored);
                 }
                 else
                 {
                     return DownloadRange(*plainClient, remotePath, partPath,
                                          start, end, segProg, progCb, spdCb,
                                          overallStart, options.connectionTimeoutSeconds,
-                                         options.readTimeoutSeconds, cancelCheck);
+                                         options.readTimeoutSeconds, cancelCheck, &rangeIgnored);
                 }
             };
 
@@ -1112,6 +1130,9 @@ bool DownloadMulti(const std::string& host,
 
     for (auto& worker : workers)
         worker.join();
+
+    if (outRangeUnsupported)
+        *outRangeUnsupported = rangeIgnored.load(std::memory_order_relaxed);
 
     if (failed.load(std::memory_order_relaxed) || (cancelCheck && cancelCheck()))
         return false;
@@ -1356,15 +1377,18 @@ bool DownloadManager::Download(const std::string& remotePath,
                           info.size >= options_.multiConnectionThresholdBytes &&
                           options_.maxConnections > 1);
 
+    bool rangeUnsupported = false;
     if (isMulti)
     {
         success = DownloadMulti(cleanHost_, port_, useSsl_, fullRemotePath, partPath, metadataPath,
                                 info.size, progress, speed, errorCallback, expectedHash, options_,
-                                cancelCheck);
+                                cancelCheck, &rangeUnsupported);
+        if (rangeUnsupported && errorCallback)
+            errorCallback("Range requests not served for " + remotePath + "; downloading on one connection");
     }
 
     bool keepMultiProgress = false;
-    if (isMulti && !success && (!cancelCheck || !cancelCheck()))
+    if (isMulti && !success && !rangeUnsupported && (!cancelCheck || !cancelCheck()))
     {
         // If some segments already completed, the server does support Range and
         // the failure was the network. Keep .part/.meta so the next attempt
