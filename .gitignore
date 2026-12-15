@@ -31,6 +31,8 @@ Output/
 *.log
 
 # Test environments & runtime data
+.wrangler/
+server/legacy-cache/node_modules/
 CDN_Test/
 Release_Test/
 downloads/

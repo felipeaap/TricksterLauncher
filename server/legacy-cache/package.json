@@ -1,0 +1,12 @@
+{
+  "name": "trickster-legacy-cache",
+  "private": true,
+  "scripts": {
+    "test": "node --test worker.test.cjs",
+    "build": "wrangler deploy --dry-run"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261210.0",
+    "wrangler": "4.173.1"
+  }
+}

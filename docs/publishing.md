@@ -18,11 +18,14 @@ Parâmetros:
 
 | Parâmetro | Efeito |
 |---|---|
-| *(nenhum)* | Publica os arquivos do jogo. |
+| *(nenhum)* | Sincroniza o mapa do legado e publica os arquivos do jogo no V2. |
+| `-LegacyCacheOnly` | Sincroniza o mapa do legado sem espelhar a pasta nem assinar o V2. |
+| `-VerifyAll` | Confere o MD5 de todos os arquivos do legado que constam no índice. |
+| `-LauncherOnly -Launcher <exe>` | Publica apenas o executável do V2. |
 | `-DryRun` | Só lista o que mudaria e não altera nada no servidor. |
 | `-Launcher <exe>` | Publica também um `Splash.exe` novo (auto-atualização dos jogadores). |
 
-O endereço do servidor, o usuário SSH e o caminho das chaves são os valores padrão dos parâmetros do script.
+Na máquina de publicação, defina `TRICKSTER_PUBLISH_HOST`, `TRICKSTER_PUBLISH_USER` e `TRICKSTER_PUBLISH_KEY` com o servidor, o usuário SSH e o caminho local do arquivo de identidade. Também é possível informar `-RemoteHost`, `-User` e `-Key` na chamada. Os exemplos presumem que as variáveis estão configuradas.
 
 ---
 
@@ -44,7 +47,13 @@ O endereço do servidor, o usuário SSH e o caminho das chaves são os valores p
 - Na próxima vez que abrir o launcher ou clicar em Play, a versão nova é detectada e só os arquivos alterados são baixados.
 - O Play fica bloqueado até todos os arquivos estarem presentes e com o hash conferido.
 
-**Cloudflare:** não precisa limpar cache. Cada arquivo é baixado com `?h=<hash>`, então cada versão tem sua própria URL. A lista de URLs que o script imprime no fim só serve como referência.
+### Cache do launcher antigo
+
+O V2 já inclui o hash na URL. No legado, o [Worker e o guia de instalação](../server/legacy-cache/README.md) aplicam a mesma estratégia na CDN. Cada mapa em `C:\www\version\legacy-cache\v<N>.json` usa o último MD5 de cada caminho do XML presente no disco. A troca de `version.bin` seleciona o mapa. Quando falta um mapa, o Worker consulta a origem até a sincronização.
+
+Instale `tools\publish-production.ps1`, `tools\Publish-LegacyMap.ps1` e `tools\publicar-com-cache.ps1` em `C:\TricksterCDN` junto do assinador existente `sign-hashlist.py`. O script normal sincroniza o mapa inclusive quando o V2 está atualizado. Para atualizar o mapa após rodar apenas o `run.bat`, use `C:\TricksterCDN\publish-production.ps1 -LegacyCacheOnly`.
+
+Nos pacotes combinados, inclua `publicar-com-cache.ps1` e `Publish-LegacyMap.ps1` junto de `publicar-tudo.ps1` e `release.json`. Execute `publicar-com-cache.ps1 -Publicar` no servidor. O publicador original mantém as verificações e o rollback. A preparação do mapa ocorre antes da ativação da versão.
 
 ## 2. Update do launcher (`Splash.exe`)
 
@@ -64,7 +73,7 @@ O endereço do servidor, o usuário SSH e o caminho das chaves são os valores p
    C:\TricksterCDN\publish-production.ps1 -Launcher <caminho do Splash.exe>
    ```
    O `-DryRun` também aceita `-Launcher`.
-6. **Launcher antigo:** no servidor, faça backup do `C:\www\version\patch\Splash.exe`, troque-o pelo exe novo e rode o `run.bat`. Assim quem ainda usa o launcher antigo também recebe o novo.
+6. **Launcher antigo:** no servidor, faça backup do `C:\www\version\patch\Splash.exe`, troque-o pelo exe novo e rode o `run.bat`. Na máquina de publicação, execute `C:\TricksterCDN\publish-production.ps1 -LegacyCacheOnly`.
 
 O launcher em execução baixa o exe novo, confere o hash que está no manifest assinado, troca o próprio arquivo e reabre sozinho.
 
