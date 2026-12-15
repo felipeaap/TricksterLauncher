@@ -16,6 +16,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test V2 manifest exclusions
+        shell: powershell
+        run: .\tests\V2ManifestExclusions.Tests.ps1
+
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
