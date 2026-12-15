@@ -4,7 +4,8 @@
   cada patch do jogo.
 
   1. No servidor: espelha patch -> v2 (robocopy /MIR; Splash.exe, manifest.json e
-     maintenance.txt da v2 são preservados) e calcula o SHA-256 de cada arquivo.
+     maintenance.txt da v2 são preservados) e calcula o SHA-256 dos arquivos
+     do manifesto, excluindo os 654 caminhos de interface auditados.
   2. Aqui: assina o manifest com a chave de produção (C:\TricksterKeys\production).
      A chave privada nunca sai desta máquina.
   3. Publica o manifest.json por último (troca atômica).
@@ -12,7 +13,7 @@
   -Launcher <exe>  publica também um Splash.exe novo (auto-atualização dos jogadores).
   -DryRun          só mostra o que mudaria, sem alterar nada no servidor.
   -LauncherOnly    (com -Launcher) publica SÓ o launcher: não espelha patch -> v2 e
-                   reaproveita a lista de arquivos do manifest online. Use quando a
+                   reaproveita a lista do manifest online com as exclusoes do V2. Use quando a
                    pasta patch tem um patch de jogo que ainda não deve ir ao ar.
 
   -LegacyCacheOnly sincroniza apenas o mapa do Worker para o legado, sem acessar
@@ -61,6 +62,36 @@ if (!$LauncherOnly) {
     if ($LegacyCacheOnly) { return }
 }
 
+# Same exact paths for the remote inventory and local -LauncherOnly signing.
+# Keep the block self-contained. It also runs in Windows PowerShell on the server.
+$buildV2Exclusions = {
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $names = @(
+        'CardAlbumMobile', 'DailyCheckin', 'DailyPass', 'DrillDepthMobile',
+        'LegionMobile', 'LegionSpotlight', 'MailMobile', 'MainMenuMobile',
+        'MobileHud', 'OptionsMobile', 'PartyMobile', 'QuickslotSkillsHD',
+        'SkillsMobile', 'WardrobeScenes'
+    )
+    foreach ($name in $names) {
+        [void]$paths.Add("data/UI_nori/$name.nri")
+    }
+    # Only these 320 IDs in each layout. Gaps and future IDs stay eligible.
+    $ids = @(
+        1001..1012; 1101..1110; 1201..1211; 1301..1306; 1501..1506
+        2001..2014; 2101..2132; 2201..2221; 2301..2316; 2501..2507; 2701..2709
+        3001..3016; 3101..3112; 3201..3211; 3301..3308; 3401; 3501..3507
+        4001..4013; 4101..4111; 4201..4211; 4301..4306; 4501..4506
+        4701..4709; 4801..4807; 4901..4911
+        5001..5017; 5019..5041; 5043; 5110; 5113; 5122; 8001..8003
+    )
+    foreach ($layout in 'Compact', 'Wide') {
+        foreach ($id in $ids) {
+            [void]$paths.Add("data/UI_nori/SkillsPanel/$layout/$id.nri")
+        }
+    }
+    return ,$paths
+}
+
 $current = Invoke-RestMethod "$PublicUrl/manifest.json" -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 30
 $oldHashes = @{}; foreach ($f in $current.files) { $oldHashes[$f.FilePath] = $f.FileHash }
 Write-Output "online: v$($current.version), $($current.files.Count) arquivos"
@@ -69,11 +100,13 @@ if ($LauncherOnly) {
 if (-not $Launcher) { throw "-LauncherOnly exige -Launcher <exe>" }
 $lhash = (Get-FileHash $Launcher -Algorithm SHA256).Hash.ToLower()
 $lsize = (Get-Item $Launcher).Length
-Write-Output "so o launcher: $lhash ($lsize bytes); arquivos do jogo mantidos como no v$($current.version)"
+$excluded = & $buildV2Exclusions
+$kept = @($current.files | Where-Object { !$excluded.Contains($_.FilePath.Replace('\','/')) })
+Write-Output "so o launcher: $lhash ($lsize bytes); $($kept.Count) arquivos do v$($current.version) mantidos"
 if ($lhash -eq $current.launcher.hash) { Write-Output "launcher ja publicado; manifest mantido em v$($current.version)"; return }
 if ($DryRun) { Write-Output "(dry-run) nada foi publicado"; return }
 $data = [pscustomobject]@{
-    files = @($current.files | ForEach-Object { [pscustomobject]@{ p = $_.FilePath; s = $_.FileSize; h = $_.FileHash } })
+    files = @($kept | ForEach-Object { [pscustomobject]@{ p = $_.FilePath; s = $_.FileSize; h = $_.FileHash } })
     launcher = @{ path = 'Splash.exe'; size = $lsize; hash = $lhash }
 }
 $hashes = Join-Path $work 'prod_hashes_launcher.json'
@@ -104,19 +137,25 @@ if ((Test-Path "`$HOME\Splash.prod.exe") -and -not ('$mirror')) { Move-Item -For
 `$src = if ('$mirror') { 'C:\www\version\patch' } else { `$root }
 `$base = (Resolve-Path `$src).Path.TrimEnd('\') + '\'
 `$skip = @('Splash.exe', 'maintenance.txt', 'manifest.json')
-`$out = foreach (`$f in Get-ChildItem `$src -Recurse -File) {
-  `$rel = `$f.FullName.Substring(`$base.Length)
-  if (`$skip -contains `$rel) { continue }
-  [pscustomobject]@{ p = `$rel.Replace('\','/'); s = `$f.Length; h = (Get-FileHash -LiteralPath `$f.FullName -Algorithm SHA256).Hash.ToLower() }
+`$excluded = & {
+$buildV2Exclusions
 }
+`$omitted = 0
+`$out = @(foreach (`$f in Get-ChildItem `$src -Recurse -File) {
+  `$rel = `$f.FullName.Substring(`$base.Length).Replace('\','/')
+  if (`$skip -contains `$rel) { continue }
+  if (`$excluded.Contains(`$rel)) { `$omitted++; continue }
+  [pscustomobject]@{ p = `$rel; s = `$f.Length; h = (Get-FileHash -LiteralPath `$f.FullName -Algorithm SHA256).Hash.ToLower() }
+})
 `$sp = Get-Item "`$root\Splash.exe"
 `$json = [pscustomobject]@{ files = `$out; launcher = @{ path = 'Splash.exe'; size = `$sp.Length; hash = (Get-FileHash `$sp.FullName -Algorithm SHA256).Hash.ToLower() } } | ConvertTo-Json -Depth 4 -Compress
 [IO.File]::WriteAllText("`$HOME\prod_hashes.json", `$json, (New-Object Text.UTF8Encoding(`$false)))
-"hash de `$(`$out.Count) arquivos"
+"hash de `$(`$out.Count) arquivos; `$omitted caminhos de interface excluidos do manifesto V2"
 "@
 
 $hashes = Join-Path $work 'prod_hashes.json'
 & scp @scp "$User@${RemoteHost}:prod_hashes.json" $hashes
+if ($LASTEXITCODE -ne 0) { throw 'falha ao baixar a lista filtrada de hashes do V2' }
 $data = Get-Content $hashes -Raw | ConvertFrom-Json
 $changed = @($data.files | Where-Object { $oldHashes[$_.p] -ne $_.h } | ForEach-Object { $_.p })
 $newPaths = @{}; foreach ($f in $data.files) { $newPaths[$f.p] = 1 }

@@ -10,7 +10,7 @@ A pasta `patch` do servidor (`C:\www\version\patch`) é a fonte única: os dois 
 O script `C:\TricksterCDN\publish-production.ps1` roda na máquina que guarda a chave de produção. Ele:
 
 1. espelha `patch` → `v2` no servidor (`robocopy /MIR`), preservando o `Splash.exe`, o `manifest.json` e o `maintenance.txt` da `v2`;
-2. calcula o SHA-256 de cada arquivo no servidor;
+2. aplica as exclusões do manifesto V2 e calcula o SHA-256 dos arquivos selecionados no servidor;
 3. compara com o manifest publicado e, se algo mudou, assina localmente uma versão nova (versão atual + 1). A chave privada nunca sai da máquina;
 4. publica o `manifest.json` por último, como troca atômica.
 
@@ -46,6 +46,14 @@ Na máquina de publicação, defina `TRICKSTER_PUBLISH_HOST`, `TRICKSTER_PUBLISH
 **O que o jogador vê:**
 - Na próxima vez que abrir o launcher ou clicar em Play, a versão nova é detectada e só os arquivos alterados são baixados.
 - O Play fica bloqueado até todos os arquivos estarem presentes e com o hash conferido.
+
+### Arquivos fora do manifesto V2
+
+O publicador exclui exatamente os 654 caminhos de interface da auditoria de 15/12/2026. São 14 arquivos em `data/UI_nori` e 320 IDs de habilidade em cada uma das pastas `SkillsPanel/Compact` e `SkillsPanel/Wide`. O bloco `$buildV2Exclusions` de `tools/publish-production.ps1` contém a lista. A comparação considera equivalentes maiúsculas e minúsculas e os separadores `/` e `\`. Outros IDs, arquivos e pastas continuam elegíveis normalmente.
+
+A simulação e a publicação completa usam o mesmo filtro antes de calcular os hashes. Ao assinar com `-LauncherOnly`, a lista reaproveitada do manifesto online também passa pelo filtro. O espelhamento físico, o XML e o mapa de cache do legado seguem as regras anteriores. Pacotes combinados usam o manifesto já assinado que acompanha o pacote.
+
+Confira o conjunto de caminhos com `tests\V2ManifestExclusions.Tests.ps1`. Na saída de `-DryRun`, a contagem de exclusões representa os caminhos encontrados no disco. A ausência de um arquivo excluído reduz essa contagem.
 
 ### Cache do launcher antigo
 
