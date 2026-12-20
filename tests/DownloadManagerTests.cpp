@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -61,6 +63,33 @@ void RunDownloadManagerTests()
         res.set_content(testData, "application/octet-stream");
     };
     svr.Get("/no_range.bin", handleNoRange);
+
+    // Like Cloudflare with a compressible type (text/plain, text/xml): Range is
+    // ignored and the body comes back chunked, without Content-Length.
+    std::atomic<int> chunkedRequests{ 0 };
+    std::atomic<int> chunkedRangeRequests{ 0 };
+    svr.Get("/chunked_text.txt", [&](const httplib::Request& req, httplib::Response& res)
+    {
+        ++chunkedRequests;
+        if (req.has_header("Range"))
+            ++chunkedRangeRequests;
+        // httplib would answer 416 to a range on a body of unknown length; the
+        // CDN does not look at the range at all.
+        const_cast<httplib::Request&>(req).ranges.clear();
+        res.status = 200;
+        res.set_chunked_content_provider("text/plain",
+            [&](size_t offset, httplib::DataSink& sink)
+            {
+                if (offset >= testData.size())
+                {
+                    sink.done();
+                    return true;
+                }
+                const size_t length = (std::min)(static_cast<size_t>(64 * 1024), testData.size() - offset);
+                sink.write(testData.data() + offset, length);
+                return true;
+            });
+    });
 
     // manifest.json with validators, like nginx: 304 when the client's copy is current.
     std::string manifestBody = "{\"version\":1}";
@@ -246,6 +275,33 @@ void RunDownloadManagerTests()
         assert(okFallback);
         assert(std::filesystem::exists(localOut));
         assert(std::filesystem::file_size(localOut) == testData.size());
+
+        // 6b. A CDN that ignores Range on a file big enough to be segmented: one
+        //     range request per connection at most, no per-segment retries, then a
+        //     single plain stream (players saw the update "stuck" for minutes on
+        //     data/lang/*.txt while every segment was retried with backoff).
+        std::filesystem::remove(localOut, ec);
+        {
+            DownloadManager::Options slow = options;
+            slow.maxRetries = 8;
+            slow.retryDelayMilliseconds = 1000;
+            DownloadManager cdn("127.0.0.1:" + std::to_string(port), false, slow);
+            const auto started = std::chrono::steady_clock::now();
+            const bool okChunked = cdn.Download(
+                "chunked_text.txt",
+                localOut.string(),
+                [](long long, long long) {},
+                [](double) {},
+                [](const std::string&) {},
+                {},
+                static_cast<long long>(testData.size()));
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            assert(okChunked);
+            assert(std::filesystem::file_size(localOut) == testData.size());
+            assert(chunkedRangeRequests.load() <= slow.maxConnections);
+            assert(chunkedRequests.load() - chunkedRangeRequests.load() == 1);
+            assert(elapsed < std::chrono::seconds(3));
+        }
 
         // 7. Test Download() with CancelCallback immediately aborting
         std::filesystem::remove(localOut, ec);
