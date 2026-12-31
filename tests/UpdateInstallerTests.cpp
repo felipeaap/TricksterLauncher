@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -239,6 +240,71 @@ void RunUpdateInstallerTests()
             const bool result = installer.Install(files, 1, {}, {}, {}, []() { return true; });
             assert(result == false);
             assert(!std::filesystem::exists("cancel/d.dat"));
+        }
+
+        // ── Test 8: Compressed copies: used when good, the whole file otherwise ──
+        {
+            std::string plain(600000, '\0');
+            for (size_t i = 0; i < plain.size(); ++i)
+                plain[i] = static_cast<char>(97 + i * 7 % 23);
+            // zstd -9 of `plain`, and of "another file".
+            const unsigned char good[] = {0x28,0xb5,0x2f,0xfd,0xa0,0xc0,0x27,0x09,0x00,0xfc,0x00,0x00,0xb8,0x61,0x68,0x6f,0x76,0x66,0x6d,0x74,0x64,0x6b,0x72,0x62,0x69,0x70,0x77,0x67,0x6e,0x75,0x65,0x6c,0x73,0x63,0x6a,0x71,0x01,0x00,0xcd,0xff,0x35,0x9f,0x4d,0x44,0x00,0x00,0x00,0x01,0x00,0xfd,0xff,0x9a,0x4f,0x20,0x44,0x00,0x00,0x00,0x01,0x00,0xfd,0xff,0x9a,0x4f,0x20,0x44,0x00,0x00,0x00,0x01,0x00,0xfd,0xff,0x9a,0x4f,0x20,0x45,0x00,0x00,0x00,0x01,0x00,0xbd,0x27,0x9a,0x4f,0x20};
+            const unsigned char other[] = {0x28,0xb5,0x2f,0xfd,0x20,0x0c,0x61,0x00,0x00,0x61,0x6e,0x6f,0x74,0x68,0x65,0x72,0x20,0x66,0x69,0x6c,0x65};
+            const std::string packedGood(reinterpret_cast<const char*>(good), sizeof(good));
+            const std::string packedOther(reinterpret_cast<const char*>(other), sizeof(other));
+            const std::string packedCut = packedGood.substr(0, packedGood.size() - 5);
+            const std::string hash = hashOf(plain);
+
+            struct Case { const char* name; const std::string* packed; bool wholeServed; bool expected; bool wantsWhole; };
+            const Case cases[] = {
+                { "good",    &packedGood,  false, true,  false }, // the whole file is never asked for
+                { "missing", nullptr,      true,  true,  true  },
+                { "other",   &packedOther, true,  true,  true  },
+                { "cut",     &packedCut,   true,  true,  true  },
+                { "none",    &packedCut,   false, false, true  }, // nothing good anywhere: nothing installed
+            };
+            int port8 = 18193;
+            for (const Case& test : cases)
+            {
+                std::atomic<int> whole{ 0 };
+                httplib::Server cdn;
+                if (test.packed)
+                    cdn.Get("/packed/" + hash + ".zst", [&](const httplib::Request&, httplib::Response& res)
+                    { res.set_content(*test.packed, "application/octet-stream"); });
+                cdn.Get("/packed8/file.dat", [&](const httplib::Request&, httplib::Response& res)
+                {
+                    ++whole;
+                    if (test.wholeServed) res.set_content(plain, "application/octet-stream");
+                    else res.status = 404;
+                });
+                std::thread serving([&]() { cdn.listen("127.0.0.1", port8); });
+                cdn.wait_until_ready();
+
+                std::vector<Arquivo> files = {
+                    { 1, hash, "packed8/file.dat", true, static_cast<long long>(plain.size()) },
+                };
+                files[0].PackedSize = test.packed ? static_cast<long long>(test.packed->size()) : 87;
+                files[0].PackedHash = hashOf(test.packed ? *test.packed : packedGood);
+                long long total = 0;
+                UpdateInstaller installer({ "127.0.0.1:" + std::to_string(port8) }, false, fastOptions);
+                const bool result = installer.Install(files, 1, {}, {}, {}, {},
+                    [&](const InstallProgress& p) { total = p.bytesTotal; });
+                cdn.stop();
+                serving.join();
+
+                std::cout << "   packed copy: " << test.name << std::endl;
+                assert(result == test.expected);
+                assert((whole.load() > 0) == test.wantsWhole);
+                assert(total == files[0].PackedSize);
+                assert(std::filesystem::exists("packed8/file.dat") == test.expected);
+                if (test.expected)
+                    assert(integrity::createSHA256FromFile("packed8/file.dat") == hash);
+                // Nothing of the copy is left behind.
+                for (const auto& entry : std::filesystem::recursive_directory_iterator("LauncherData"))
+                    assert(entry.is_directory() || entry.path().string().find("packed8") == std::string::npos);
+                std::filesystem::remove_all("packed8");
+                ++port8;
+            }
         }
     }
     catch (...)

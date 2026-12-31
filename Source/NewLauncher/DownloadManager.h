@@ -40,6 +40,8 @@ public:
     /// match; Fetched (200) fills outBody and replaces the validators.
     FetchStatus FetchIfChanged(const std::string& path, Validators& validators, std::string& outBody) const;
     std::string Get(const std::string& path) const;
+    /// With unpackedHash, the remote file is a zstd copy (expectedHash and knownSize are
+    /// of the copy) and localPath receives what is inside it, once it has that hash.
     bool Download(const std::string& remotePath,
                   const std::string& localPath,
                   ProgressCallback progress = {},
@@ -47,7 +49,8 @@ public:
                   ErrorCallback errorCallback = {},
                   const std::string& expectedHash = {},
                   long long knownSize = -1,
-                  CancelCallback cancelCheck = {}) const;
+                  CancelCallback cancelCheck = {},
+                  const std::string& unpackedHash = {}) const;
 
     static void CleanTemporaryFiles(const std::string& localPath);
 

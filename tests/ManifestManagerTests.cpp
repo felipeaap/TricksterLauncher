@@ -26,6 +26,8 @@ void RunManifestManagerTests()
                         "FileHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                         "FilePath": "data/map01.dat",
                         "FileSize": 1024,
+                        "PackedHash": "a1b2c3d4e5f60000000000000000000000000000000000000000000000000000",
+                        "PackedSize": 300,
                         "ToUpdate": false
                     },
                     {
@@ -47,6 +49,8 @@ void RunManifestManagerTests()
             assert(files[0].FileID == 1);
             assert(files[0].FilePath == "data/map01.dat");
             assert(files[0].FileSize == 1024);
+            assert(files[0].DownloadSize() == 300);
+            assert(files[1].PackedHash.empty() && files[1].DownloadSize() == 2048576);
             assert(files[1].FileID == 2);
             assert(files[1].FilePath == "bgm/theme.mp3");
             assert(files[1].FileSize == 2048576);

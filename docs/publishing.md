@@ -23,6 +23,7 @@ Parâmetros:
 | `-VerifyAll` | Confere o MD5 de todos os arquivos do legado que constam no índice. |
 | `-LauncherOnly -Launcher <exe>` | Publica apenas o executável do V2. |
 | `-DryRun` | Só lista o que mudaria e não altera nada no servidor. |
+| `-Pack` | Gera as cópias comprimidas que faltam e as oferece no manifest (veja [Cópias comprimidas](#cópias-comprimidas)). |
 | `-Launcher <exe>` | Publica também um `Splash.exe` novo (auto-atualização dos jogadores). |
 
 Na máquina de publicação, defina `TRICKSTER_PUBLISH_HOST`, `TRICKSTER_PUBLISH_USER` e `TRICKSTER_PUBLISH_KEY` com o servidor, o usuário SSH e o caminho local do arquivo de identidade. Também é possível informar `-RemoteHost`, `-User` e `-Key` na chamada. Os exemplos presumem que as variáveis estão configuradas.
@@ -62,6 +63,15 @@ O V2 já inclui o hash na URL. No legado, o [Worker e o guia de instalação](..
 Instale `tools\publish-production.ps1`, `tools\Publish-LegacyMap.ps1` e `tools\publicar-com-cache.ps1` em `C:\TricksterCDN` junto do assinador existente `sign-hashlist.py`. O script normal sincroniza o mapa inclusive quando o V2 está atualizado. Para atualizar o mapa após rodar apenas o `run.bat`, use `C:\TricksterCDN\publish-production.ps1 -LegacyCacheOnly`.
 
 Nos pacotes combinados, inclua `publicar-com-cache.ps1` e `Publish-LegacyMap.ps1` junto de `publicar-tudo.ps1` e `release.json`. Execute `publicar-com-cache.ps1 -Publicar` no servidor. O publicador original mantém as verificações e o rollback. A preparação do mapa ocorre antes da ativação da versão.
+
+### Cópias comprimidas
+
+Com `-Pack`, `server/packed/pack_files.py` roda no servidor (Python 3.14, prioridade baixa) e guarda em `v2\packed\<sha256>.zst` uma cópia zstd de cada arquivo que encolhe pelo menos 5%. O manifest passa a trazer `PackedSize` e `PackedHash` nesses arquivos.
+
+- O launcher baixa a cópia, confere o hash dela, abre e confere o hash do arquivo. Se algo falhar, baixa o arquivo inteiro, como antes.
+- Launchers mais antigos ignoram os dois campos e continuam com os arquivos inteiros. Por isso os arquivos inteiros ficam na `v2`.
+- Só o que ainda não tem cópia é gerado. A primeira vez passa por todos os arquivos e ocupa cerca de 1 GB a mais no servidor. Nada é apagado: cópias antigas podem ser removidas à mão quando nenhum manifest as usa.
+- A lista fica em `C:\TricksterCDN\packed.json`, e o `sign-hashlist.py` a usa em qualquer publicação. Um arquivo publicado sem `-Pack` sai inteiro até a próxima vez com ele.
 
 ## 2. Update do launcher (`Splash.exe`)
 

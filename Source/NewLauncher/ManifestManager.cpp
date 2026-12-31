@@ -106,6 +106,9 @@ void LoadFilesFromArray(const nlohmann::json& array, ManifestManager::FileList& 
         file.FilePath = std::move(safePath);
         file.ToUpdate = item.value("ToUpdate", false);
         file.FileSize = item.value("FileSize", 0LL);
+        file.PackedSize = item.value("PackedSize", 0LL);
+        if (file.PackedSize > 0)
+            file.PackedHash = item.value("PackedHash", "");
 
         const std::string key = NormalizePathLower(file.FilePath);
         auto it = pathIndexMap.find(key);

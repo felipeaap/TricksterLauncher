@@ -22,6 +22,7 @@
 #include "httplib.h"
 #include "DownloadTelemetry.h"
 #include "Integrity.h"
+#include "Unpack.h"
 #include "SslUtils.h"
 #include "NetDiagnostics.h"
 #include <type_traits>
@@ -841,6 +842,10 @@ bool DownloadSingleWithResume(Client& client,
             downloadedTotal.store(0, std::memory_order_relaxed);
         }
 
+        // The server answered that there is no such file: asking again at once changes nothing.
+        if (response && response->status == 404)
+            return false;
+
         // A dropped connection that still delivered bytes is progress on a bad
         // link, not a hard failure: resume from the new offset without spending
         // a retry (bounded so a misbehaving server cannot loop forever).
@@ -1314,7 +1319,8 @@ bool DownloadManager::Download(const std::string& remotePath,
                                ErrorCallback errorCallback,
                                const std::string& expectedHash,
                                long long knownSize,
-                               CancelCallback cancelCheck) const
+                               CancelCallback cancelCheck,
+                               const std::string& unpackedHash) const
 {
     if (cancelCheck && cancelCheck())
         return false;
@@ -1485,6 +1491,24 @@ bool DownloadManager::Download(const std::string& remotePath,
             download_telemetry::Record({ host_, remotePath, 0, elapsed, isMulti ? options_.maxConnections : 1, isMulti, false });
             if (errorCallback)
                 errorCallback("Hash verification failed for: " + remotePath + " (expected " + expectedHash + ", got " + computedHash + ")");
+            return false;
+        }
+    }
+
+    if (!unpackedHash.empty())
+    {
+        // Same steps from here on, with the unpacked file in the place of the downloaded one.
+        const std::filesystem::path unpacked = partPath.string() + ".tmp";
+        const bool good = UnpackZstd(partPath, unpacked) &&
+            _stricmp(integrity::createHashFromFile(unpacked.string(), unpackedHash).c_str(), unpackedHash.c_str()) == 0;
+        if (good)
+            std::filesystem::rename(unpacked, partPath, error);
+        if (!good || error)
+        {
+            std::filesystem::remove(unpacked, error);
+            CleanTemporaryDownloadFiles(destination);
+            if (errorCallback)
+                errorCallback("Compressed copy could not be opened: " + remotePath);
             return false;
         }
     }

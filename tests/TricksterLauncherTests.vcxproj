@@ -139,6 +139,8 @@
     <ClCompile Include="..\Source\NewLauncher\DownloadPolicy.cpp" />
     <ClCompile Include="..\Source\NewLauncher\ManifestSecurity.cpp" />
     <ClCompile Include="..\Source\NewLauncher\DownloadManager.cpp" />
+    <ClCompile Include="..\Source\NewLauncher\Unpack.cpp" />
+    <ClCompile Include="..\Libs\zstd\zstddec.c" />
     <ClCompile Include="..\Source\NewLauncher\LauncherState.cpp" />
     <ClCompile Include="..\Source\NewLauncher\Config.cpp" />
     <ClCompile Include="..\Source\NewLauncher\Logger.cpp" />

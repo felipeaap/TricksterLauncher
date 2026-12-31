@@ -53,7 +53,10 @@ private:
     static bool EnsureDirectory(const std::string& path);
     static std::string DirectoryFromPath(const std::string& path);
 
+    /// packed: ask for the compressed copy. Only the first round does; a file that
+    /// failed that way comes whole, as if the copy did not exist.
     bool DownloadOne(const Arquivo& file,
+                     bool packed,
                      int numWorkers,
                      const DownloadManager::ProgressCallback& progress,
                      const CancelCallback& cancelCheck) const;

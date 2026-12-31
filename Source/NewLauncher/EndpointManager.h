@@ -32,7 +32,8 @@ public:
                   DownloadManager::SpeedCallback speed = {},
                   const std::string& expectedHash = {},
                   long long knownSize = -1,
-                  DownloadManager::CancelCallback cancelCheck = {}) const;
+                  DownloadManager::CancelCallback cancelCheck = {},
+                  const std::string& unpackedHash = {}) const;
 
 private:
     std::vector<std::string> hosts_;
