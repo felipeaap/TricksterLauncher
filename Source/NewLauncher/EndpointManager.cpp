@@ -79,7 +79,8 @@ bool EndpointManager::Download(const std::string& remotePath,
                                DownloadManager::SpeedCallback speed,
                                const std::string& expectedHash,
                                long long knownSize,
-                               DownloadManager::CancelCallback cancelCheck) const
+                               DownloadManager::CancelCallback cancelCheck,
+                               const std::string& unpackedHash) const
 {
     const auto rankedHosts = download_telemetry::GetRankedHosts(hosts_);
     for (const auto& host : rankedHosts)
@@ -103,7 +104,8 @@ bool EndpointManager::Download(const std::string& remotePath,
             },
             expectedHash,
             knownSize,
-            cancelCheck);
+            cancelCheck,
+            unpackedHash);
 
         if (success)
             return true;

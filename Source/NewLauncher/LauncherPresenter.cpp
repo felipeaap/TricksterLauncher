@@ -1064,7 +1064,7 @@ bool LauncherPresenter::RunInstaller(std::vector<Arquivo>& files, int pendingUpd
     {
         if (f.ToUpdate)
         {
-            runBytesTotal += (std::max)(0LL, f.FileSize);
+            runBytesTotal += (std::max)(0LL, f.DownloadSize());
             ++runFilesTotal;
         }
     }
@@ -1151,7 +1151,7 @@ bool LauncherPresenter::RunInstaller(std::vector<Arquivo>& files, int pendingUpd
                 if (f.ToUpdate && f.FilePath == path)
                 {
                     f.ToUpdate = false;
-                    carriedBytes += (std::max)(0LL, f.FileSize);
+                    carriedBytes += (std::max)(0LL, f.DownloadSize());
                     ++carriedFiles;
                     break;
                 }

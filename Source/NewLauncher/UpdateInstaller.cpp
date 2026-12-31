@@ -38,7 +38,7 @@ public:
         , lastSeen_(files.size(), -1)
     {
         for (const auto* file : files_)
-            bytesTotal_ += (std::max)(0LL, file->FileSize);
+            bytesTotal_ += (std::max)(0LL, file->DownloadSize());
         sampleTime_ = std::chrono::steady_clock::now();
     }
 
@@ -61,7 +61,7 @@ public:
             lastSeen_[index] = downloaded; // segment restarted
         }
 
-        const long long size = files_[index]->FileSize;
+        const long long size = files_[index]->DownloadSize();
         current_[index] = size > 0 ? (std::min)(downloaded, size) : 0;
         EmitLocked(false);
     }
@@ -69,7 +69,7 @@ public:
     void OnFileDone(size_t index)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        completedBytes_ += (std::max)(0LL, files_[index]->FileSize);
+        completedBytes_ += (std::max)(0LL, files_[index]->DownloadSize());
         current_[index] = 0;
         lastSeen_[index] = -1;
         ++filesDone_;
@@ -239,7 +239,7 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
         pending[i] = i;
     std::stable_sort(pending.begin(), pending.end(), [&](size_t a, size_t b)
     {
-        return filesToUpdate[a]->FileSize > filesToUpdate[b]->FileSize;
+        return filesToUpdate[a]->DownloadSize() > filesToUpdate[b]->DownloadSize();
     });
 
     for (int round = 0; round <= kRetryRounds && !pending.empty(); ++round)
@@ -292,6 +292,7 @@ bool UpdateInstaller::Install(const std::vector<Arquivo>& files,
 
                 const bool ok = DownloadOne(
                     *file,
+                    round == 0 && !file->PackedHash.empty(),
                     numWorkers,
                     [&tracker, index](long long downloaded, long long)
                     {
@@ -353,6 +354,7 @@ constexpr long long kSegmentedFileBytes = 16LL * 1024 * 1024;
 }
 
 bool UpdateInstaller::DownloadOne(const Arquivo& file,
+                                  bool packed,
                                   int numWorkers,
                                   const DownloadManager::ProgressCallback& progress,
                                   const CancelCallback& cancelCheck) const
@@ -361,21 +363,26 @@ bool UpdateInstaller::DownloadOne(const Arquivo& file,
     std::replace(remotePath.begin(), remotePath.end(), '\\', '/');
 
     DownloadManager::Options effective = options_;
-    const auto policy = download_policy::ForSize(file.FileSize, 1, options_.maxConnections);
+    const long long size = packed ? file.PackedSize : file.FileSize;
+    const auto policy = download_policy::ForSize(size, 1, options_.maxConnections);
 
-    if (file.FileSize > 0)
+    if (size > 0)
     {
         // Small files: one connection each (the parallelism comes from the workers).
         // Large files: split into ranges over several connections even while other
         // workers run, otherwise one big file on a single stream sets the finish time.
-        const bool large = file.FileSize >= kSegmentedFileBytes;
+        const bool large = size >= kSegmentedFileBytes;
         effective.maxConnections = (large || numWorkers <= 1) ? policy.connections : 1;
         effective.segmentSizeBytes = policy.segmentSizeBytes;
         effective.multiConnectionThresholdBytes =
-            std::min(options_.multiConnectionThresholdBytes, std::max(1LL, file.FileSize));
+            std::min(options_.multiConnectionThresholdBytes, std::max(1LL, size));
     }
 
     EndpointManager endpoints(hosts_, useSsl_, effective);
+    if (packed)
+        return endpoints.Download("packed/" + file.FileHash + ".zst", file.FilePath, progress, {},
+                                  file.PackedHash, file.PackedSize, cancelCheck, file.FileHash);
+
     return endpoints.Download(
         remotePath,
         file.FilePath,
